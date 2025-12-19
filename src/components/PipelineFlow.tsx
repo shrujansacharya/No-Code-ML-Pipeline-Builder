@@ -138,31 +138,6 @@ export default function PipelineFlow({ pipeline, onStepClick }: PipelineFlowProp
           <p className="text-xs text-gray-300">Training your model...</p>
         </div>
       )}
-
-      <style jsx>{`
-        @keyframes slide-up {
-          from { 
-            opacity: 0; 
-            transform: translateY(20px); 
-          }
-          to { 
-            opacity: 1; 
-            transform: translateY(0); 
-          }
-        }
-        .animate-slide-up {
-          animation: slide-up 0.6s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
-        }
-        .delay-0 { animation-delay: 0s; }
-        .delay-100 { animation-delay: 0.1s; }
-        .delay-200 { animation-delay: 0.2s; }
-        .delay-300 { animation-delay: 0.3s; }
-        .delay-400 { animation-delay: 0.4s; }
-        .delay-500 { animation-delay: 0.5s; }
-        .shadow-glow {
-          box-shadow: 0 20px 40px rgba(6, 182, 212, 0.3), 0 0 0 1px rgba(6, 182, 212, 0.1), 0 0 20px rgba(6, 182, 212, 0.1);
-        }
-      `}</style>
     </div>
   );
 }

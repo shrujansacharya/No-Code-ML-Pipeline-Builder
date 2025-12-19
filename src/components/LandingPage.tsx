@@ -124,36 +124,6 @@ export default function LandingPage({ onStart }: LandingPageProps) {
       <footer className="pb-8 px-6 text-center text-sm text-gray-300 relative z-10">
         Built for absolute beginners • Learn by doing
       </footer>
-
-      <style jsx>{`
-        @keyframes slide-up {
-          from { 
-            opacity: 0; 
-            transform: translateY(30px); 
-          }
-          to { 
-            opacity: 1; 
-            transform: translateY(0); 
-          }
-        }
-        .animate-slide-up {
-          animation: slide-up 0.8s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
-        }
-        .delay-0 { animation-delay: 0s; }
-        .delay-100 { animation-delay: 0.1s; }
-        .delay-200 { animation-delay: 0.2s; }
-        .delay-300 { animation-delay: 0.3s; }
-        .animate-twinkle {
-          animation: twinkle 4s ease-in-out infinite;
-        }
-        @keyframes twinkle {
-          0%, 100% { opacity: 0.15; transform: scale(1); }
-          50% { opacity: 0.4; transform: scale(1.1); }
-        }
-        .shadow-glow {
-          box-shadow: 0 25px 50px -12px rgba(6, 182, 212, 0.4), 0 0 0 1px rgba(6, 182, 212, 0.1), 0 0 30px rgba(6, 182, 212, 0.15);
-        }
-      `}</style>
     </div>
   );
 }

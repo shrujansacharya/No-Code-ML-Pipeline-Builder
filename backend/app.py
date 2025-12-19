@@ -16,8 +16,13 @@ from sklearn.metrics import (
 import io
 import json
 import traceback
+import os
 
 app = Flask(__name__)
+
+# =========================================================
+# 🌐 CORS (Works for Local + Render Production)
+# =========================================================
 CORS(app)
 
 # =========================================================
@@ -33,35 +38,31 @@ def validate_target_column(df, target_column, model_type):
     HIGH_CARDINALITY_THRESHOLD = 20
     UNIQUE_RATIO_THRESHOLD = 0.5  # >50% unique → likely ID
 
-    # 1️⃣ Object/string with too many unique values → ID-like
+    # Object/string with too many unique values → ID-like
     if y.dtype == "object" and unique_values > HIGH_CARDINALITY_THRESHOLD:
         raise ValueError(
             f"Invalid target '{target_column}'. "
-            f"It has {unique_values} unique values and looks like an identifier, "
-            f"not a classification label."
+            f"It has {unique_values} unique values and looks like an identifier."
         )
 
-    # 2️⃣ Mostly unique values → ID-like (even numeric IDs)
+    # Mostly unique values → ID-like (even numeric)
     if unique_ratio > UNIQUE_RATIO_THRESHOLD:
         raise ValueError(
             f"Invalid target '{target_column}'. "
-            f"More than {int(unique_ratio * 100)}% of values are unique. "
-            f"This column likely represents IDs, not labels."
+            f"More than {int(unique_ratio * 100)}% of values are unique."
         )
 
-    # 3️⃣ Logistic Regression requires classification-compatible target
+    # Logistic Regression requires classification labels
     if model_type == "logistic_regression":
         if not (y.dtype in ["int64", "object"] and unique_values <= HIGH_CARDINALITY_THRESHOLD):
             raise ValueError(
-                f"Logistic Regression requires a categorical target "
-                f"with few classes. '{target_column}' is not suitable."
+                f"Logistic Regression requires a categorical target with few classes."
             )
 
-    # 4️⃣ Regression models require numeric target
+    # Regression models require numeric target
     if model_type == "linear_regression" and y.dtype == "object":
         raise ValueError(
-            f"Regression models require a numeric target column. "
-            f"'{target_column}' is non-numeric."
+            f"Regression models require a numeric target column."
         )
 
 # =========================================================
@@ -128,7 +129,6 @@ def upload_dataset():
 @app.route('/train-model', methods=['POST'])
 def train_model():
     try:
-        print("Received train-model request")
         data = request.json
 
         dataset_json = data.get('dataset')
@@ -147,18 +147,15 @@ def train_model():
 
         y = df[target_column]
 
-        print(f"Target column dtype: {y.dtype}, unique values: {y.nunique()}")
-
-        # 🔒 VALIDATE TARGET (GLOBAL, DATASET-AGNOSTIC)
+        # 🔒 VALIDATE TARGET
         try:
             validate_target_column(df, target_column, model_type)
         except ValueError as ve:
             return jsonify({
                 'error': str(ve),
-                'hint': 'Choose a target with few unique values (not IDs or names).'
+                'hint': 'Choose a target with few unique values (not IDs).'
             }), 400
 
-        # Determine task type AFTER validation
         is_classification = y.dtype in ['int64', 'object'] and y.nunique() <= 20
 
         # Prepare features
@@ -167,98 +164,50 @@ def train_model():
         X = X[numeric_columns]
 
         if X.shape[1] == 0:
-            return jsonify({'error': 'No numeric features available for training'}), 400
+            return jsonify({'error': 'No numeric features available'}), 400
 
         X = X.fillna(X.mean())
 
         # Preprocessing
         if preprocessing.get('standardization'):
-            scaler = StandardScaler()
-            X = pd.DataFrame(scaler.fit_transform(X), columns=X.columns)
+            X = pd.DataFrame(StandardScaler().fit_transform(X), columns=X.columns)
         elif preprocessing.get('normalization'):
-            scaler = MinMaxScaler()
-            X = pd.DataFrame(scaler.fit_transform(X), columns=X.columns)
+            X = pd.DataFrame(MinMaxScaler().fit_transform(X), columns=X.columns)
 
-        # Train-test split
         X_train, X_test, y_train, y_test = train_test_split(
             X, y, train_size=train_split, random_state=42
         )
 
         # Model selection
         if is_classification:
-            model = (
-                LogisticRegression(max_iter=1000, random_state=42)
-                if model_type == 'logistic_regression'
+            model = LogisticRegression(max_iter=1000) if model_type == 'logistic_regression' \
                 else DecisionTreeClassifier(random_state=42)
-            )
         else:
-            model = (
-                LinearRegression()
-                if model_type == 'logistic_regression'
+            model = LinearRegression() if model_type == 'logistic_regression' \
                 else DecisionTreeRegressor(random_state=42)
-            )
 
-        print(f"Training model: {type(model).__name__}")
         model.fit(X_train, y_train)
-
         y_pred = model.predict(X_test)
 
-        # =========================
-        # 📊 RESULTS
-        # =========================
         if is_classification:
-            accuracy = accuracy_score(y_test, y_pred)
-            conf_matrix = confusion_matrix(y_test, y_pred).tolist()
-            report = classification_report(y_test, y_pred, output_dict=True, zero_division=0)
-
-            unique_classes = sorted(y.unique())
-            class_distribution = {
-                'train': {str(cls): int((y_train == cls).sum()) for cls in unique_classes},
-                'test': {str(cls): int((y_test == cls).sum()) for cls in unique_classes}
-            }
-            predictions_distribution = {
-                str(cls): int((y_pred == cls).sum()) for cls in unique_classes
-            }
-
             return jsonify({
                 'success': True,
                 'task_type': 'classification',
-                'accuracy': float(accuracy),
-                'metrics': {
-                    'confusion_matrix': conf_matrix,
-                    'classification_report': report,
-                    'train_size': len(X_train),
-                    'test_size': len(X_test)
-                },
-                'visualization_data': {
-                    'accuracy': float(accuracy) * 100,
-                    'class_distribution': class_distribution,
-                    'predictions_distribution': predictions_distribution,
-                    'feature_count': X.shape[1]
-                }
+                'accuracy': float(accuracy_score(y_test, y_pred)),
+                'confusion_matrix': confusion_matrix(y_test, y_pred).tolist(),
+                'classification_report': classification_report(
+                    y_test, y_pred, output_dict=True, zero_division=0
+                )
             }), 200
         else:
-            mse = mean_squared_error(y_test, y_pred)
-            r2 = r2_score(y_test, y_pred)
-
             return jsonify({
                 'success': True,
                 'task_type': 'regression',
-                'mse': float(mse),
-                'r2_score': float(r2),
-                'metrics': {
-                    'train_size': len(X_train),
-                    'test_size': len(X_test)
-                },
-                'visualization_data': {
-                    'mse': float(mse),
-                    'r2_score': float(r2),
-                    'feature_count': X.shape[1]
-                }
+                'mse': float(mean_squared_error(y_test, y_pred)),
+                'r2_score': float(r2_score(y_test, y_pred))
             }), 200
 
     except Exception as e:
-        print("Unhandled error:", str(e))
         traceback.print_exc()
         return jsonify({
             'error': f'Error training model: {str(e)}',
@@ -266,7 +215,8 @@ def train_model():
         }), 500
 
 # =========================================================
-# ▶️ RUN SERVER
+# ▶️ RUN SERVER (RENDER COMPATIBLE)
 # =========================================================
-if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000, debug=True)
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 10000))
+    app.run(host="0.0.0.0", port=port)
