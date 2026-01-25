@@ -1,14 +1,14 @@
 import { useState, useEffect } from 'react';
-import { ArrowRight, Play, Loader2, AlertCircle, Menu, X, Rocket, ArrowLeft } from 'lucide-react';
+import { ArrowRight, Play, Loader2, AlertCircle } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import type { Pipeline, ModelResult, PreprocessingConfig, ColumnInfo } from '../types/pipeline';
 import PipelineFlow from './PipelineFlow';
-import ExplanationPanel from './ExplanationPanel';
 import DatasetUpload from './steps/DatasetUpload';
 import PreprocessingStep from './steps/PreprocessingStep';
 import TrainTestSplit from './steps/TrainTestSplit';
 import ModelSelection from './steps/ModelSelection';
 import ResultsView from './steps/ResultsView';
+import AIInsights from './AIInsights';
 
 // NEW: Define props interface for Workspace
 interface WorkspaceProps {
@@ -32,37 +32,13 @@ export default function Workspace({ onGoBack }: WorkspaceProps) {
   const [datasetJson, setDatasetJson] = useState<string | null>(null);
   const [targetColumn, setTargetColumn] = useState<string | null>(null);
   const [showTargetSelector, setShowTargetSelector] = useState(false);
-  // State for toggling ExplanationPanel visibility
-  const [isExplanationPanelVisible, setIsExplanationPanelVisible] = useState(true);
 
   useEffect(() => {
     // Start fresh each time the page loads - don't load previous pipelines
     createNewPipeline();
   }, []);
 
-  const loadOrCreatePipeline = async () => {
-    try {
-      const { data: pipelines, error: fetchError } = await supabase
-        .from('pipelines')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
 
-      if (fetchError) throw fetchError;
-
-      if (pipelines) {
-        setPipeline(pipelines as Pipeline);
-        if (pipelines.status === 'completed') {
-          loadResults(pipelines.id!);
-        }
-      } else {
-        await createNewPipeline();
-      }
-    } catch (err) {
-      console.error('Error loading pipeline:', err);
-    }
-  };
 
   const createNewPipeline = async () => {
     try {
@@ -88,22 +64,7 @@ export default function Workspace({ onGoBack }: WorkspaceProps) {
     }
   };
 
-  const loadResults = async (pipelineId: string) => {
-    try {
-      const { data, error: fetchError } = await supabase
-        .from('results')
-        .select('*')
-        .eq('pipeline_id', pipelineId)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
 
-      if (fetchError) throw fetchError;
-      if (data) setResult(data as ModelResult);
-    } catch (err) {
-      console.error('Error loading results:', err);
-    }
-  };
 
   const updatePipeline = async (updates: Partial<Pipeline>) => {
     const newPipeline = { ...pipeline, ...updates };
@@ -111,7 +72,22 @@ export default function Workspace({ onGoBack }: WorkspaceProps) {
 
     if (pipeline.id) {
       try {
-        await supabase.from('pipelines').update(updates).eq('id', pipeline.id);
+        // Create a copy of updates to filter out fields that don't exist in Supabase
+        const dbUpdates: any = { ...updates };
+
+        // Remove client-only fields
+        delete dbUpdates.ai_insights;
+        delete dbUpdates.dataset_preview; // Assuming this might be large or separately handled? No, usually preview is stored. 
+        // Actually, dataset_preview IS stored, but ai_insights is new.
+
+        // If selected_model is 'auto_compare', Supabase might reject it if it expects an ENUM.
+        // Or if we simply store it as null in DB for now?
+        // Let's assume 'selected_model' is a text column, so 'auto_compare' is fine.
+        // But if it is failing, safe bet is to NOT send it if it's 'auto_compare' if we suspect strict constraints.
+        // However, 'auto_compare' is critical state. 
+        // Let's only remove 'ai_insights' first. The 400 is almost certainly ai_insights.
+
+        await supabase.from('pipelines').update(dbUpdates).eq('id', pipeline.id);
       } catch (err) {
         console.error('Error updating pipeline:', err);
       }
@@ -125,6 +101,7 @@ export default function Workspace({ onGoBack }: WorkspaceProps) {
     column_info: ColumnInfo[];
     dataset_preview: any[];
     dataset_json: string;
+    ai_insights?: any;
   }) => {
     setDatasetJson(data.dataset_json);
     await updatePipeline({
@@ -133,6 +110,7 @@ export default function Workspace({ onGoBack }: WorkspaceProps) {
       dataset_columns: data.dataset_columns,
       column_info: data.column_info,
       dataset_preview: data.dataset_preview,
+      ai_insights: data.ai_insights
     });
     // Don't show target selector immediately - wait for user to click Next
   };
@@ -159,7 +137,7 @@ export default function Workspace({ onGoBack }: WorkspaceProps) {
     updatePipeline({ train_test_split: split });
   };
 
-  const handleModelSelect = (model: 'logistic_regression' | 'decision_tree') => {
+  const handleModelSelect = (model: 'logistic_regression' | 'decision_tree' | 'auto_compare') => {
     updatePipeline({ selected_model: model });
   };
 
@@ -223,7 +201,9 @@ export default function Workspace({ onGoBack }: WorkspaceProps) {
 
     try {
       const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-      const response = await fetch(`${apiUrl}/train-model`, {
+      const endpoint = pipeline.selected_model === 'auto_compare' ? '/compare-models' : '/train-model';
+
+      const response = await fetch(`${apiUrl}${endpoint}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -245,18 +225,30 @@ export default function Workspace({ onGoBack }: WorkspaceProps) {
 
       await updatePipeline({ status: 'completed', current_step: 'results' });
 
+      // Augment visualization data with comparison results if they exist
+      const augmentedVizData = {
+        ...data.visualization_data,
+        leaderboard: data.leaderboard,
+        reasoning: data.reasoning,
+        winner: data.winner
+      };
+
       const { error: resultError } = await supabase.from('results').insert([
         {
           pipeline_id: pipeline.id,
-          accuracy: data.accuracy,
+          accuracy: data.accuracy || (data.winner ? data.winner.score : 0),
           metrics: data.metrics,
-          visualization_data: data.visualization_data,
+          visualization_data: augmentedVizData,
         },
       ]);
 
       if (resultError) throw resultError;
 
-      setResult(data);
+      // Ensure local result state has the new fields accessible
+      setResult({
+        ...data,
+        visualization_data: augmentedVizData
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to train model');
       await updatePipeline({ status: 'failed' });
@@ -287,6 +279,7 @@ export default function Workspace({ onGoBack }: WorkspaceProps) {
         return (
           <>
             <DatasetUpload pipeline={pipeline} onUploadComplete={handleDatasetUpload} onDelete={handleDeleteDataset} onNext={handleNext} showTargetSelector={showTargetSelector} />
+            {pipeline.ai_insights && <AIInsights insights={pipeline.ai_insights} />}
             {showTargetSelector && pipeline.column_info.length > 0 && (
               <div className="mt-6 backdrop-blur-xl bg-white/8 border border-white/15 rounded-xl p-6 shadow-xl">
                 <h3 className="font-semibold text-white mb-3 drop-shadow-sm">
@@ -310,13 +303,12 @@ export default function Workspace({ onGoBack }: WorkspaceProps) {
                       <button
                         key={col.name}
                         onClick={() => setTargetColumn(col.name)}
-                        className={`group p-3 rounded-lg border-2 text-left transition-all duration-200 hover:scale-[1.02] hover:shadow-lg ${
-                          targetColumn === col.name
-                            ? 'border-cyan-400 bg-gradient-to-r from-cyan-500/10 to-blue-500/10 shadow-cyan-500/30'
-                            : isSuitableTarget
+                        className={`group p-3 rounded-lg border-2 text-left transition-all duration-200 hover:scale-[1.02] hover:shadow-lg ${targetColumn === col.name
+                          ? 'border-cyan-400 bg-gradient-to-r from-cyan-500/10 to-blue-500/10 shadow-cyan-500/30'
+                          : isSuitableTarget
                             ? 'border-green-400/50 bg-gradient-to-r from-green-500/10 to-emerald-500/10 hover:border-green-400/70'
                             : 'border-white/10 bg-white/5 hover:border-white/20'
-                        }`}
+                          }`}
                       >
                         <div className="flex items-center justify-between">
                           <div>
@@ -373,7 +365,7 @@ export default function Workspace({ onGoBack }: WorkspaceProps) {
   };
 
   return (
-    <div className="h-screen flex flex-col bg-gray-900 relative overflow-hidden">
+    <div className="min-h-screen lg:h-screen flex flex-col bg-gray-900 relative overflow-hidden">
       {/* Optional subtle gradient for depth, no animation */}
       <div className="absolute inset-0 opacity-5 pointer-events-none">
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-blue-900/50 via-gray-900 to-gray-900"></div>
@@ -381,83 +373,49 @@ export default function Workspace({ onGoBack }: WorkspaceProps) {
 
       {/* ERROR BAR (Moved up) */}
       {error && (
-        <div className="backdrop-blur-sm bg-red-900/20 border-b border-red-400/20 px-6 py-3 flex items-center gap-3 relative z-10">
-          <AlertCircle className="w-5 h-5 text-red-300" />
+        <div className="backdrop-blur-sm bg-red-900/20 border-b border-red-400/20 px-4 lg:px-6 py-3 flex items-center gap-3 relative z-20">
+          <AlertCircle className="w-5 h-5 text-red-300 flex-shrink-0" />
           <p className="text-sm text-red-200">{error}</p>
         </div>
       )}
 
       {/* MAIN LAYOUT */}
-      <div className="flex-1 flex overflow-hidden relative z-10">
-        
-        {/* LEFT PANEL: Pipeline Flow */}
-        <div className="w-72 flex-shrink-0 overflow-y-auto border-r border-gray-700 bg-gray-900/50 custom-scrollbar">
-          <div className="px-6 py-4 border-b border-gray-700">
-            <div className="flex items-center gap-2">
-              {/* UPDATED: Back Button calls onGoBack prop */}
-              <button 
-                onClick={handleBack}
-                className="text-gray-400 hover:text-white transition-colors p-1 rounded-lg hover:bg-gray-700/50"
-                title="Go Back to Landing Page"
-              >
-                <ArrowLeft className="w-5 h-5" />
-              </button>
-              <Rocket className="w-6 h-6 text-cyan-400" />
-              <h2 className="text-lg font-bold text-white">ML Pipeline</h2>
-            </div>
-            <p className="text-xs text-gray-400 mt-1">
-              Dataset: {pipeline.dataset_name || 'No dataset uploaded'}
-            </p>
-          </div>
-          <PipelineFlow pipeline={pipeline} onStepClick={handleStepChange} />
+      <div className="flex-1 flex flex-row overflow-hidden relative z-10">
+
+        {/* LEFT PANEL: Pipeline Flow (Vertical Sidebar always) */}
+        <div className="w-20 lg:w-64 flex-shrink-0 border-r border-gray-700 bg-gray-900/50 custom-scrollbar overflow-visible z-20 transition-all duration-300">
+          {/* Pipeline flow component handles its own scrolling and header */}
+          <PipelineFlow pipeline={pipeline} onStepClick={handleStepChange} onBack={handleBack} />
         </div>
 
         {/* CENTER PANEL: Step Content */}
-        <div className="flex-1 overflow-y-auto p-8 custom-scrollbar">
+        <div className="flex-1 overflow-y-auto p-4 lg:p-8 custom-scrollbar">
           <div className="max-w-4xl mx-auto">
-            
+
             {/* IN-CONTENT RUN BUTTON AND EXPLANATION TOGGLE */}
-            <div className="flex justify-between items-center mb-8">
-              <h1 className="text-3xl font-extrabold text-white">
+            <div className="flex flex-col sm:flex-row justify-center sm:justify-between items-start sm:items-center gap-4 mb-6 lg:mb-8">
+              <h1 className="text-2xl lg:text-3xl font-extrabold text-white">
                 {/* Dynamically display step title or a default */}
                 {pipeline.current_step.charAt(0).toUpperCase() + pipeline.current_step.slice(1)} Step
               </h1>
-              <div className="flex items-center gap-4">
-                {/* Toggle button for Explanation Panel */}
-                <button 
-                  onClick={() => setIsExplanationPanelVisible(!isExplanationPanelVisible)}
-                  className="group relative flex items-center gap-2 px-4 py-2 bg-gray-700/50 hover:bg-gray-700/80 text-white/70 hover:text-white font-semibold rounded-xl shadow-md transition-all duration-300"
-                  title={isExplanationPanelVisible ? "Hide 'What's Happening' Panel" : "Show 'What's Happening' Panel"}
-                >
-                  {isExplanationPanelVisible ? (
-                    <>
-                      <X className="w-4 h-4" />
-                      <span>Hide Explanation</span>
-                    </>
-                  ) : (
-                    <>
-                      <Menu className="w-4 h-4" />
-                      <span>See More</span>
-                    </>
-                  )}
-                </button>
+              <div className="flex items-center gap-4 w-full sm:w-auto">
 
                 {/* Run Pipeline Button (Visible when controls are ready) */}
                 {pipeline.current_step !== 'results' && canRunPipeline() && (
                   <button
                     onClick={handleRunPipeline}
                     disabled={isRunning}
-                    className="group relative flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700 text-white font-semibold rounded-xl shadow-xl transition-all duration-300 transform hover:scale-105 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed overflow-hidden"
+                    className="group flex-1 sm:flex-none relative flex items-center justify-center gap-2 px-6 py-3 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700 text-white font-semibold rounded-xl shadow-xl transition-all duration-300 transform hover:scale-105 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed overflow-hidden"
                   >
                     {isRunning ? (
                       <>
                         <Loader2 className="w-5 h-5 animate-spin" />
-                        <span>Training Model...</span>
+                        <span className="whitespace-nowrap">Running...</span>
                       </>
                     ) : (
                       <>
                         <Play className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
-                        <span>Run Pipeline</span>
+                        <span className="whitespace-nowrap">Run Pipeline</span>
                       </>
                     )}
                     <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/20 to-transparent -skew-x-12 transform -translate-x-full group-hover:translate-x-full transition-transform duration-700"></div>
@@ -472,7 +430,7 @@ export default function Workspace({ onGoBack }: WorkspaceProps) {
               <div className="mt-8 flex justify-end">
                 <button
                   onClick={handleNext}
-                  className="group relative flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700 text-white font-semibold rounded-xl shadow-xl transition-all duration-300 transform hover:scale-105 active:scale-95 overflow-hidden"
+                  className="w-full sm:w-auto group relative flex items-center justify-center gap-2 px-6 py-3 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700 text-white font-semibold rounded-xl shadow-xl transition-all duration-300 transform hover:scale-105 active:scale-95 overflow-hidden"
                 >
                   <span>Continue to Next Step</span>
                   <ArrowRight className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
@@ -487,7 +445,7 @@ export default function Workspace({ onGoBack }: WorkspaceProps) {
                 <button
                   onClick={handleRunPipeline}
                   disabled={isRunning}
-                  className="group relative flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700 text-white font-semibold rounded-xl shadow-xl transition-all duration-300 transform hover:scale-105 active:scale-95 overflow-hidden disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="w-full sm:w-auto group relative flex items-center justify-center gap-2 px-6 py-3 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700 text-white font-semibold rounded-xl shadow-xl transition-all duration-300 transform hover:scale-105 active:scale-95 overflow-hidden disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isRunning ? (
                     <>
@@ -504,35 +462,11 @@ export default function Workspace({ onGoBack }: WorkspaceProps) {
                 </button>
               </div>
             )}
+
+
           </div>
         </div>
-
-        {/* RIGHT PANEL: Explanation Panel (What's Happening) - Now toggled */}
-        <div 
-          className={`flex-shrink-0 overflow-y-auto border-l border-gray-700 bg-gray-900/50 custom-scrollbar transition-all duration-300 ${isExplanationPanelVisible ? 'w-80' : 'w-0 hidden'}`}
-        >
-          {isExplanationPanelVisible && <ExplanationPanel step={pipeline.current_step} />}
-        </div>
       </div>
-
-      {/* Custom CSS for minimal scrollbar */}
-      <style jsx>{`
-        /* Apply custom scrollbar styles to elements with the custom-scrollbar class */
-        .custom-scrollbar::-webkit-scrollbar {
-          width: 6px; /* Width of the vertical scrollbar */
-          height: 6px; /* Height of the horizontal scrollbar */
-        }
-
-        .custom-scrollbar::-webkit-scrollbar-thumb {
-          background-color: #3b82f6; /* Blue-500 for the thumb (small line) */
-          border-radius: 3px;
-          border: 1px solid transparent; /* Ensures it looks like a small line */
-        }
-
-        .custom-scrollbar::-webkit-scrollbar-track {
-          background-color: #1f2937; /* Dark gray for the track */
-        }
-      `}</style>
     </div>
   );
 }

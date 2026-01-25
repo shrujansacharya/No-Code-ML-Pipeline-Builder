@@ -1,4 +1,4 @@
-import { CheckCircle, TrendingUp, BarChart3, RefreshCw } from 'lucide-react';
+import { CheckCircle, XCircle, BarChart3, RefreshCw, Zap, BookOpen, AlertCircle, Trophy, Swords, TrendingUp, GitBranch } from 'lucide-react';
 import type { ModelResult, Pipeline } from '../../types/pipeline';
 import { useState, useEffect } from 'react';
 
@@ -15,264 +15,321 @@ export default function ResultsView({ result, pipeline, onReset }: ResultsViewPr
     setIsLoaded(true);
   }, []);
 
-  if (!result) {
-    return (
-      <div className="space-y-6">
-        <div className={`animate-slide-up ${isLoaded ? '' : 'opacity-0'}`}>
-          <h2 className="text-2xl font-bold text-white mb-2 drop-shadow-lg">Results</h2>
-          <p className="text-gray-300 drop-shadow-sm">Train your model to see results here</p>
-        </div>
-        <div className="group backdrop-blur-xl bg-white/5 border border-white/15 rounded-xl p-12 text-center shadow-xl hover:shadow-glow transition-all duration-300 hover:bg-white/10 hover:-translate-y-1 animate-slide-up delay-100">
-          <BarChart3 className="w-16 h-16 text-gray-400 mx-auto mb-4 drop-shadow-sm" />
-          <p className="text-gray-300 drop-shadow-sm">No results yet. Complete the previous steps and run the pipeline.</p>
-        </div>
-      </div>
-    );
+  if (!result) return null;
+
+  // Check if this is a comparison result
+  const leaderboard = result.visualization_data?.leaderboard;
+  const reasoning = result.visualization_data?.reasoning;
+  const winner = result.visualization_data?.winner as any;
+
+  // Determine what result data to show
+  let displayResult = result;
+
+  if (leaderboard && winner) {
+    // Create a synthetic result object for the winner so we can reuse the standard view logic
+    displayResult = {
+      ...result,
+      task_type: result.task_type,
+      accuracy: winner.metric === 'accuracy' ? winner.score : undefined,
+      r2_score: winner.metric === 'r2_score' ? winner.score : undefined,
+      // If the winner's confusion matrix is missing (regression), it will be null, which is fine
+      confusion_matrix: winner.confusion_matrix,
+      // metrics are already top-level in result usually
+      metrics: result.metrics,
+      visualization_data: {
+        ...result.visualization_data,
+        predictions_distribution: winner.predictions_distribution,
+        accuracy: winner.metric === 'accuracy' ? winner.score : undefined,
+        r2_score: winner.metric === 'r2_score' ? winner.score : undefined,
+      }
+    } as ModelResult;
   }
 
-  const isClassification = result.task_type === 'classification';
+  // --- STANDARD SINGLE MODEL VIEW LOGIC ---
 
-  let primaryMetric: number;
-  let metricName: string;
-  let metricColor: string;
+  const isClassification = displayResult.task_type === 'classification';
+  const rawMetric = displayResult.visualization_data?.accuracy ?? displayResult.accuracy ?? (displayResult.r2_score || 0);
+  const displayMetric = isClassification ? rawMetric * 100 : rawMetric;
 
-  if (isClassification) {
-    primaryMetric = result.visualization_data?.accuracy ?? result.accuracy ?? 0;
-    metricName = 'Accuracy';
-    metricColor = primaryMetric >= 80 ? 'green' : primaryMetric >= 60 ? 'yellow' : 'red';
-  } else {
-    primaryMetric = result.visualization_data?.r2_score ?? result.r2_score ?? 0;
-    metricName = 'R² Score';
-    metricColor = primaryMetric >= 0.8 ? 'green' : primaryMetric >= 0.6 ? 'yellow' : 'red';
-  }
-
-  const colorClasses = {
-    green: {
-      bg: 'bg-gradient-to-r from-green-500/10 to-emerald-500/10',
-      border: 'border-green-400/30',
-      text: 'text-green-200',
-      icon: 'text-green-300',
-      bar: 'bg-gradient-to-r from-green-500 to-emerald-600',
-    },
-    yellow: {
-      bg: 'bg-gradient-to-r from-yellow-500/10 to-amber-500/10',
-      border: 'border-yellow-400/30',
-      text: 'text-yellow-200',
-      icon: 'text-yellow-300',
-      bar: 'bg-gradient-to-r from-yellow-500 to-amber-600',
-    },
-    red: {
-      bg: 'bg-gradient-to-r from-red-500/10 to-rose-500/10',
-      border: 'border-red-400/30',
-      text: 'text-red-200',
-      icon: 'text-red-300',
-      bar: 'bg-gradient-to-r from-red-500 to-rose-600',
-    },
-  };
-
-  const colors = colorClasses[metricColor as keyof typeof colorClasses];
-
-  const getInterpretation = (metric: number, isClassification: boolean) => {
-    if (isClassification) {
-      if (metric >= 90) return 'Excellent! Your model performs very well.';
-      if (metric >= 80) return 'Great! Your model has strong predictive power.';
-      if (metric >= 70) return 'Good! Your model shows promising results.';
-      if (metric >= 60) return 'Fair. Consider trying different preprocessing or models.';
-      return 'Your model needs improvement. Try adjusting your configuration.';
+  const getScoreColor = (score: number, isClass: boolean) => {
+    if (isClass) {
+      if (score >= 90) return 'green';
+      if (score >= 75) return 'blue';
+      if (score >= 60) return 'yellow';
+      return 'red';
     } else {
-      if (metric >= 0.9) return 'Excellent! Your model explains most of the variance.';
-      if (metric >= 0.8) return 'Great! Your model has strong explanatory power.';
-      if (metric >= 0.7) return 'Good! Your model shows promising results.';
-      if (metric >= 0.5) return 'Fair. Consider trying different preprocessing or models.';
-      return 'Your model needs improvement. Try adjusting your configuration.';
+      if (score >= 0.85) return 'green';
+      if (score >= 0.7) return 'blue';
+      if (score >= 0.5) return 'yellow';
+      return 'red';
     }
   };
 
+  const metricColor = getScoreColor(displayMetric, isClassification);
+
+  const colorStyles = {
+    green: { bg: 'bg-green-500', text: 'text-green-400', border: 'border-green-500/30', glow: 'shadow-green-500/20' },
+    blue: { bg: 'bg-blue-500', text: 'text-blue-400', border: 'border-blue-500/30', glow: 'shadow-blue-500/20' },
+    yellow: { bg: 'bg-yellow-500', text: 'text-yellow-400', border: 'border-yellow-500/30', glow: 'shadow-yellow-500/20' },
+    red: { bg: 'bg-red-500', text: 'text-red-400', border: 'border-red-500/30', glow: 'shadow-red-500/20' },
+  };
+
+  const style = colorStyles[metricColor as keyof typeof colorStyles];
+
+  const getPlainEnglishVerdict = () => {
+    if (isClassification) {
+      if (displayMetric >= 90) return "Incredible! Your model is almost essentially perfect.";
+      if (displayMetric >= 80) return "Great job! This model is very reliable.";
+      if (displayMetric >= 60) return "Not bad! It gets most predictions right, but could be better.";
+      return "It's a start! The model is guessing a lot, but we can improve it.";
+    } else {
+      if (displayMetric >= 0.8) return "Excellent! It understands the patterns in your data very well.";
+      if (displayMetric >= 0.6) return "Good. It sees the general trend, but misses some details.";
+      return "Tricky data. The model is struggling to find a clear pattern.";
+    }
+  };
+
+  let correctCount = 0;
+  let incorrectCount = 0;
+  if (isClassification && displayResult.confusion_matrix) {
+    const cm = displayResult.confusion_matrix;
+    for (let i = 0; i < cm.length; i++) {
+      for (let j = 0; j < cm[i].length; j++) {
+        if (i === j) correctCount += cm[i][j];
+        else incorrectCount += cm[i][j];
+      }
+    }
+  }
+
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between animate-slide-up">
-        <div className={`animate-slide-up delay-100 ${isLoaded ? '' : 'opacity-0'}`}>
-          <h2 className="text-2xl font-bold text-white mb-2 drop-shadow-lg">Your Model Results</h2>
-          <p className="text-gray-300 drop-shadow-sm">Training completed successfully</p>
-        </div>
-        <button
-          onClick={onReset}
-          className="group relative flex items-center gap-2 px-4 py-2 bg-white/5 hover:bg-white/10 text-gray-300 rounded-lg transition-all duration-300 border border-white/15 hover:border-white/25 hover:shadow-glow transform hover:scale-105 active:scale-95 overflow-hidden"
-        >
-          <RefreshCw className="w-4 h-4 group-hover:rotate-180 transition-transform" />
-          <span>New Pipeline</span>
-          <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/10 to-transparent -skew-x-12 transform -translate-x-40 group-hover:translate-x-40 transition-transform duration-700"></div>
-        </button>
-      </div>
+    <div className="space-y-8 pb-10">
 
-      <div className={`group backdrop-blur-xl ${colors.bg} border ${colors.border} rounded-xl p-6 shadow-xl hover:shadow-glow transition-all duration-300 hover:-translate-y-1 animate-slide-up delay-200`}>
-        <div className="flex items-start gap-4 relative">
-          <div className="relative w-12 h-12 bg-white/10 backdrop-blur-sm rounded-lg flex items-center justify-center border border-white/20">
-            <CheckCircle className={`w-7 h-7 ${colors.icon} drop-shadow-sm`} />
-            <div className="absolute inset-0 bg-gradient-to-r from-green-400/20 to-emerald-400/20 rounded-lg blur opacity-0 group-hover:opacity-100 transition-opacity"></div>
-          </div>
-          <div className="flex-1">
-            <h3 className={`text-lg font-semibold ${colors.text} mb-2 drop-shadow-sm`}>{metricName}</h3>
-            <div className="flex items-baseline gap-3 mb-3">
-              <div className="text-5xl font-bold text-white drop-shadow-2xl">
-                {isClassification ? `${primaryMetric.toFixed(1)}%` : primaryMetric.toFixed(3)}
+      {/* --- INSPECT: BATTLE MODE HEADER (Only if comparison) --- */}
+      {leaderboard && winner && (
+        <div className="animate-slide-up">
+          <div className="relative overflow-hidden group backdrop-blur-xl bg-gradient-to-br from-indigo-900/30 to-purple-900/30 border border-indigo-500/30 rounded-3xl p-8 mb-8 shadow-2xl">
+            <div className="absolute top-0 right-0 w-64 h-64 bg-purple-500/10 rounded-full blur-[80px] pointer-events-none"></div>
+
+            <div className="flex flex-col md:flex-row items-center justify-between gap-6 relative z-10">
+              <div>
+                <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-purple-500/20 border border-purple-500/30 text-purple-300 text-sm font-bold uppercase tracking-wide mb-3">
+                  <Swords className="w-4 h-4" />
+                  <span>Auto-Compare Results</span>
+                </div>
+                <h2 className="text-3xl font-black text-white mb-2">
+                  🏆 <span className="text-transparent bg-clip-text bg-gradient-to-r from-yellow-300 to-amber-500">{winner.name}</span> is the winner!
+                </h2>
+                <p className="text-gray-300 max-w-xl text-lg leading-relaxed">
+                  {reasoning}
+                </p>
               </div>
-              <div className="text-sm text-gray-300 drop-shadow-sm">
-                {result.metrics.test_size} test samples
+
+              {/* Mini Leaderboard */}
+              <div className="flex gap-4">
+                {leaderboard.map((model: any, idx: number) => {
+                  const isWin = idx === 0;
+                  return (
+                    <div key={model.name} className={`flex flex-col items-center p-4 rounded-xl border ${isWin ? 'bg-yellow-500/10 border-yellow-500/30' : 'bg-white/5 border-white/10 opacity-70'}`}>
+                      <span className={`text-2xl font-black ${isWin ? 'text-yellow-400' : 'text-gray-400'}`}>
+                        {(model.score * (model.metric === 'accuracy' ? 100 : 1)).toFixed(1)}%
+                      </span>
+                      <span className="text-xs text-gray-400 uppercase font-bold mt-1 text-center max-w-[80px] leading-tight">{model.name.replace(' Regression', '').replace(' Classifier', '')}</span>
+                    </div>
+                  )
+                })}
               </div>
             </div>
-            <p className={`text-sm ${colors.text} drop-shadow-sm`}>
-              {getInterpretation(primaryMetric, isClassification)}
-            </p>
+          </div>
+
+          <div className="flex items-center gap-4 mb-8">
+            <div className="h-px flex-1 bg-gradient-to-r from-transparent via-white/10 to-transparent"></div>
+            <span className="text-gray-500 text-sm font-medium uppercase tracking-widest">Detailed Performance for {winner.name}</span>
+            <div className="h-px flex-1 bg-gradient-to-r from-transparent via-white/10 to-transparent"></div>
           </div>
         </div>
-      </div>
+      )}
 
-      <div className="group backdrop-blur-xl bg-white/8 border border-white/15 rounded-xl p-6 shadow-xl hover:shadow-glow transition-all duration-300 hover:bg-white/12 hover:-translate-y-1 animate-slide-up delay-300">
-        <h3 className="font-semibold text-white mb-4 drop-shadow-sm">Performance Visualization</h3>
-        <div className="space-y-4 relative">
-          <div className="flex justify-between text-sm mb-2">
-            <span className="text-gray-300 drop-shadow-sm">Model Performance</span>
-            <span className="font-semibold text-white drop-shadow-sm">
-              {isClassification ? `${primaryMetric.toFixed(1)}%` : primaryMetric.toFixed(3)}
-            </span>
-          </div>
-          <div className="h-8 bg-white/5 border border-white/15 rounded-lg overflow-hidden">
-            <div
-              className={`h-full ${colors.bar} transition-all duration-1000 ease-out flex items-center justify-center shadow-glow`}
-              style={{ width: `${isClassification ? primaryMetric : (primaryMetric * 100)}%` }}
-            >
-              {(isClassification ? primaryMetric : (primaryMetric * 100)) > 15 && (
-                <span className="text-white text-sm font-semibold drop-shadow-sm">
-                  {isClassification ? `${primaryMetric.toFixed(1)}%` : primaryMetric.toFixed(3)}
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
+      {/* 2. HERO SCORE CARD (PREMIUM) */}
+      <div className={`relative overflow-hidden group backdrop-blur-3xl bg-gradient-to-br from-gray-900/90 via-gray-900/80 to-indigo-900/40 border border-white/10 rounded-[2.5rem] p-8 md:p-12 shadow-2xl transition-all duration-500 hover:border-cyan-400/30 hover:shadow-cyan-500/10 animate-slide-up delay-100`}>
+        {/* Background glow effect */}
+        <div className={`absolute -top-20 -right-20 w-80 h-80 ${style.bg} blur-[120px] opacity-20 rounded-full pointer-events-none group-hover:opacity-30 transition-opacity duration-700`}></div>
+        <div className={`absolute bottom-0 left-0 w-64 h-64 bg-blue-600 blur-[100px] opacity-10 rounded-full pointer-events-none group-hover:opacity-20 transition-opacity duration-700`}></div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 animate-slide-up delay-400">
-        <div className="group backdrop-blur-xl bg-white/8 border border-white/15 rounded-xl p-6 shadow-xl hover:shadow-glow transition-all duration-300 hover:bg-white/12 hover:-translate-y-1">
-          <div className="flex items-center gap-2 mb-4">
-            <TrendingUp className="w-5 h-5 text-cyan-300" />
-            <h3 className="font-semibold text-white drop-shadow-sm">Training Details</h3>
-          </div>
-          <div className="space-y-3">
-            <div className="flex justify-between">
-              <span className="text-sm text-gray-300 drop-shadow-sm">Training Samples</span>
-              <span className="text-sm font-semibold text-white drop-shadow-sm">
-                {result.metrics.train_size.toLocaleString()}
-              </span>
+        <div className="flex flex-col md:flex-row gap-8 md:gap-16 items-center relative z-10">
+          {/* Left: The Score */}
+          <div className="flex-shrink-0 text-center md:text-left">
+            <p className="text-gray-400 font-medium uppercase tracking-widest text-xs mb-3">{isClassification ? 'Accuracy Score' : 'R² Fitness Score'}</p>
+            <div className={`text-7xl md:text-9xl font-black text-transparent bg-clip-text bg-gradient-to-b from-white to-gray-400 drop-shadow-2xl tracking-tighter`}>
+              {displayMetric.toFixed(1)}{isClassification && <span className="text-4xl md:text-5xl font-bold text-gray-500">%</span>}
             </div>
-            <div className="flex justify-between">
-              <span className="text-sm text-gray-300 drop-shadow-sm">Testing Samples</span>
-              <span className="text-sm font-semibold text-white drop-shadow-sm">
-                {result.metrics.test_size.toLocaleString()}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-sm text-gray-300 drop-shadow-sm">Features Used</span>
-              <span className="text-sm font-semibold text-white drop-shadow-sm">
-                {result.visualization_data.feature_count}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-sm text-gray-300 drop-shadow-sm">Model Type</span>
-              <span className="text-sm font-semibold text-white drop-shadow-sm">
-                {pipeline.selected_model === 'logistic_regression'
-                  ? 'Logistic Regression'
-                  : 'Decision Tree'}
-              </span>
+            <div className={`inline-flex items-center gap-2.5 px-5 py-2 rounded-full bg-white/5 border ${style.border} mt-6 backdrop-blur-md shadow-lg hover:bg-white/10 transition-colors`}>
+              <div className={`w-2.5 h-2.5 rounded-full ${style.bg} animate-pulse shadow-[0_0_10px_currentColor]`}></div>
+              <span className={`text-sm font-bold ${style.text} tracking-wide`}>{getPlainEnglishVerdict()}</span>
             </div>
           </div>
-        </div>
 
-        <div className="group backdrop-blur-xl bg-white/8 border border-white/15 rounded-xl p-6 shadow-xl hover:shadow-glow transition-all duration-300 hover:bg-white/12 hover:-translate-y-1">
-          <div className="flex items-center gap-2 mb-4">
-            <BarChart3 className="w-5 h-5 text-purple-300" />
-            <h3 className="font-semibold text-white drop-shadow-sm">Predictions Distribution</h3>
-          </div>
-          <div className="space-y-3">
-            {Object.entries(result.visualization_data.predictions_distribution).map(
-              ([cls, count]) => (
-                <div key={cls}>
-                  <div className="flex justify-between text-sm mb-1">
-                    <span className="text-gray-300 drop-shadow-sm">Class {cls}</span>
-                    <span className="font-semibold text-white drop-shadow-sm">{count as number}</span>
+          {/* Right: The Breakdown (Visual Analogy) */}
+          <div className="flex-1 w-full bg-black/20 backdrop-blur-md rounded-3xl p-6 md:p-8 border border-white/5 hover:border-white/10 transition-colors shadow-inner flex flex-col justify-center">
+            <h3 className="text-white font-bold text-lg flex items-center gap-2 mb-6">
+              <BookOpen className="w-5 h-5 text-cyan-400" />
+              <span className="tracking-wide">Expert Analysis</span>
+            </h3>
+
+            {isClassification ? (
+              <div className="space-y-8">
+                <p className="text-gray-300 leading-relaxed text-lg font-light">
+                  We validated your model against <strong>{displayResult.metrics?.test_size || 0}</strong> unseen examples. Ideally, we want to see as much green as possible below.
+                </p>
+
+                {/* Visual Bar for Correct/Incorrect */}
+                <div className="space-y-3">
+                  <div className="flex justify-between text-sm uppercase tracking-widest font-bold">
+                    <span className="text-emerald-400 flex items-center gap-2"><CheckCircle className="w-4 h-4" /> {correctCount} Correct</span>
+                    <span className="text-rose-400 flex items-center gap-2"><XCircle className="w-4 h-4" /> {incorrectCount} Mistakes</span>
                   </div>
-                  <div className="h-2 bg-white/5 border border-white/15 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-gradient-to-r from-purple-500 to-indigo-600 shadow-glow"
-                      style={{
-                        width: `${
-                          ((count as number) / result.metrics.test_size) * 100
-                        }%`,
-                      }}
-                    />
+                  <div className="h-6 bg-gray-900/50 rounded-full overflow-hidden flex border border-white/5 p-1 shadow-inner ring-1 ring-white/5">
+                    <div style={{ width: `${displayMetric}%` }} className="bg-gradient-to-r from-emerald-500 to-green-400 h-full rounded-l-full shadow-[0_0_20px_rgba(16,185,129,0.4)] relative group-hover:brightness-110 transition-all"></div>
+                    <div style={{ width: `${100 - displayMetric}%` }} className="bg-gradient-to-r from-rose-500 to-red-600 h-full rounded-r-full relative group-hover:brightness-110 transition-all"></div>
+                  </div>
+                  <p className="text-sm text-gray-400/80 mt-2 font-light">
+                    Your model makes correct predictions <strong>{displayMetric.toFixed(1)}%</strong> of the time.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-6">
+                <p className="text-gray-300 leading-relaxed text-lg font-light">
+                  We compared the model predictions to <strong>{displayResult.metrics?.test_size || 0}</strong> real values.
+                  A score of <strong>{displayMetric.toFixed(2)}</strong> means it captures the underlying pattern well.
+                </p>
+                <div className="p-5 bg-blue-500/10 border border-blue-500/20 rounded-2xl backdrop-blur-sm">
+                  <div className="flex items-center gap-4 text-sm text-blue-100">
+                    <div className="flex flex-col items-center">
+                      <span className="text-2xl font-bold">1.0</span>
+                      <span className="text-xs opacity-60 uppercase">Perfect</span>
+                    </div>
+                    <div className="h-px flex-1 bg-gradient-to-r from-blue-500/50 to-blue-500/20"></div>
+                    <div className="flex flex-col items-center">
+                      <span className="text-2xl font-bold opacity-50">0.0</span>
+                      <span className="text-xs opacity-40 uppercase">Random</span>
+                    </div>
                   </div>
                 </div>
-              )
+              </div>
             )}
           </div>
         </div>
       </div>
 
-      <div className="group backdrop-blur-xl bg-gradient-to-r from-blue-900/20 to-cyan-900/20 border border-blue-500/20 rounded-xl p-6 shadow-2xl hover:shadow-glow transition-all duration-300 hover:-translate-y-1 animate-slide-up delay-500">
-        <h3 className="font-semibold text-cyan-200 mb-3 drop-shadow-sm">What does this mean?</h3>
-        <p className="text-sm text-cyan-200 leading-relaxed mb-4 drop-shadow-sm">
-          {isClassification ? (
-            <>Your model correctly predicts outcomes{' '}
-            <strong>{primaryMetric.toFixed(1)}%</strong> of the time when tested on data
-            it hasn't seen before. This accuracy score tells you how reliable your model is for
-            making predictions.</>
-          ) : (
-            <>Your model explains <strong>{(primaryMetric * 100).toFixed(1)}%</strong> of the variance
-            in the target variable. This R² score indicates how well your model fits the data.</>
-          )}
-        </p>
-        <div className="backdrop-blur-sm bg-white/5 border border-white/10 rounded-lg p-4">
-          <h4 className="text-sm font-semibold text-gray-200 mb-2 drop-shadow-sm">Next Steps:</h4>
-          <ul className="space-y-1 text-sm text-gray-300 drop-shadow-sm">
-            <li className="flex items-start gap-2">
-              <span className="text-cyan-300 mt-1 flex-shrink-0">•</span>
-              <span>Try different preprocessing methods to see if accuracy improves</span>
-            </li>
-            <li className="flex items-start gap-2">
-              <span className="text-cyan-300 mt-1 flex-shrink-0">•</span>
-              <span>Experiment with the other model algorithm</span>
-            </li>
-            <li className="flex items-start gap-2">
-              <span className="text-cyan-300 mt-1 flex-shrink-0">•</span>
-              <span>Adjust the train-test split ratio</span>
-            </li>
-          </ul>
+      {/* 3. UNDERSTANDING THE DATA SECTIONS (PREMIUM) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-8 animate-slide-up delay-200">
+
+        {/* Card A */}
+        <div className="group relative bg-gray-900/40 backdrop-blur-2xl border border-white/10 rounded-[2rem] p-8 hover:border-cyan-400/30 transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl overflow-hidden">
+          <div className="absolute inset-0 bg-gradient-to-br from-purple-500/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500"></div>
+          <div className="relative z-10">
+            <div className="flex items-center gap-5 mb-8">
+              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-purple-500/20 to-pink-500/20 flex items-center justify-center text-purple-400 border border-purple-500/20 shadow-lg shadow-purple-900/20">
+                <BookOpen className="w-7 h-7" />
+              </div>
+              <div>
+                <h3 className="text-xl font-bold text-white tracking-tight">Data Split Strategy</h3>
+                <p className="text-xs text-purple-300 font-bold uppercase tracking-widest mt-1">Study vs Exam</p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 mb-4">
+              <div className="relative flex-1 h-3 bg-gray-800 rounded-full overflow-hidden">
+                <div className="absolute inset-0 bg-gradient-to-r from-purple-600 to-indigo-600 w-[80%] shadow-[0_0_15px_rgba(147,51,234,0.5)]"></div>
+              </div>
+              <div className="relative w-[50px] h-3 bg-gray-800 rounded-full overflow-hidden">
+                <div className="absolute inset-0 bg-gradient-to-r from-cyan-500 to-blue-500 w-full shadow-[0_0_15px_rgba(6,182,212,0.5)]"></div>
+              </div>
+            </div>
+
+            <div className="flex justify-between items-center text-sm">
+              <div className="flex flex-col">
+                <span className="text-gray-400 text-xs uppercase mb-1">Studied</span>
+                <span className="text-white font-bold text-lg">{displayResult.metrics?.train_size || 0} <span className="text-gray-500 text-sm font-normal">rows</span></span>
+              </div>
+              <div className="flex flex-col text-right">
+                <span className="text-gray-400 text-xs uppercase mb-1">Tested</span>
+                <span className="text-white font-bold text-lg">{displayResult.metrics?.test_size || 0} <span className="text-gray-500 text-sm font-normal">rows</span></span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Card B */}
+        <div className="group relative bg-gray-900/40 backdrop-blur-2xl border border-white/10 rounded-[2rem] p-8 hover:border-orange-400/30 transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl overflow-hidden">
+          <div className="absolute inset-0 bg-gradient-to-br from-orange-500/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500"></div>
+          <div className="relative z-10">
+            <div className="flex items-center gap-5 mb-8">
+              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-orange-500/20 to-red-500/20 flex items-center justify-center text-orange-400 border border-orange-500/20 shadow-lg shadow-orange-900/20">
+                <BarChart3 className="w-7 h-7" />
+              </div>
+              <div>
+                <h3 className="text-xl font-bold text-white tracking-tight">Prediction Balance</h3>
+                <p className="text-xs text-orange-300 font-bold uppercase tracking-widest mt-1">Outcome Distribution</p>
+              </div>
+            </div>
+
+            {displayResult.visualization_data?.predictions_distribution && Object.keys(displayResult.visualization_data.predictions_distribution).length > 0 ? (
+              <div className="space-y-5">
+                {Object.entries(displayResult.visualization_data.predictions_distribution).map(([label, count]) => (
+                  <div key={label} className="relative group/bar">
+                    <div className="flex justify-between text-sm mb-2 z-10 relative">
+                      <span className="text-white font-semibold tracking-wide">{label}</span>
+                      <span className="text-white text-xs bg-white/10 px-2.5 py-1 rounded-md font-mono">{count as number}</span>
+                    </div>
+                    <div className="h-2.5 bg-gray-800/50 rounded-full overflow-hidden relative">
+                      <div style={{ width: `${(count as number) / displayResult.metrics!.test_size * 100}%` }} className="h-full bg-gradient-to-r from-orange-500 to-amber-500 rounded-full shadow-[0_0_10px_rgba(249,115,22,0.4)] group-hover/bar:brightness-125 transition-all duration-300"></div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="flex items-center justify-center h-24 border border-dashed border-white/10 rounded-xl bg-white/5">
+                <p className="text-gray-500 text-sm">Not available</p>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
-      <style jsx>{`
-        @keyframes slide-up {
-          from { 
-            opacity: 0; 
-            transform: translateY(20px); 
-          }
-          to { 
-            opacity: 1; 
-            transform: translateY(0); 
-          }
-        }
-        .animate-slide-up {
-          animation: slide-up 0.6s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
-        }
-        .delay-100 { animation-delay: 0.1s; }
-        .delay-200 { animation-delay: 0.2s; }
-        .delay-300 { animation-delay: 0.3s; }
-        .delay-400 { animation-delay: 0.4s; }
-        .delay-500 { animation-delay: 0.5s; }
-        .shadow-glow {
-          box-shadow: 0 25px 50px -12px rgba(6, 182, 212, 0.4), 0 0 0 1px rgba(6, 182, 212, 0.1), 0 0 30px rgba(6, 182, 212, 0.15);
-        }
-      `}</style>
+      {/* 4. ACTIONABLE ADVICE (PREMIUM) */}
+      <div className="relative overflow-hidden bg-gradient-to-r from-slate-900 to-slate-800 border border-white/10 rounded-[2.5rem] p-10 animate-slide-up delay-300 shadow-2xl">
+        <div className="absolute top-0 right-0 w-96 h-96 bg-blue-500/10 blur-[100px] rounded-full pointer-events-none mix-blend-screen"></div>
+
+        <div className="flex flex-col lg:flex-row items-stretch gap-10 relative z-10">
+          <div className="lg:w-1/3 flex flex-col justify-between">
+            <div>
+              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-white shadow-xl shadow-cyan-500/20 mb-6">
+                <Zap className="w-8 h-8" />
+              </div>
+              <h3 className="text-3xl font-bold text-white mb-4 leading-tight">Can we do better?</h3>
+              <p className="text-gray-400 text-lg leading-relaxed">
+                Machine learning is about experimentation. Try these professional strategies to improve your score.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex-1 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {[
+              { title: "More Data", desc: "Upload a larger dataset. More examples help the model generalize.", color: "cyan" },
+              { title: "Switch Model", desc: "Try a different algorithm (e.g. Decision Tree vs Regression).", color: "purple" },
+              { title: "Feature Check", desc: "Remove ID columns or names that don't predict the outcome.", color: "green" }
+            ].map((item, i) => (
+              <div key={i} className={`group bg-white/5 hover:bg-white/10 rounded-2xl p-6 border border-white/5 hover:border-${item.color}-400/30 transition-all duration-300 hover:-translate-y-1`}>
+                <span className={`text-${item.color}-400 font-bold text-xs uppercase tracking-widest mb-3 block opacity-80`}>Strategy 0{i + 1}</span>
+                <h4 className="text-white font-bold text-lg mb-2">{item.title}</h4>
+                <p className="text-sm text-gray-400 leading-relaxed group-hover:text-gray-300 transition-colors">{item.desc}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
     </div>
   );
 }

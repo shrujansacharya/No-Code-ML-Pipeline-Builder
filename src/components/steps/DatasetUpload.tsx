@@ -11,6 +11,7 @@ interface DatasetUploadProps {
     column_info: ColumnInfo[];
     dataset_preview: any[];
     dataset_json: string;
+    ai_insights?: any; // Using any for simplicity here to match Pipeline type
   }) => void;
   onDelete: () => void;
   onNext: () => void;
@@ -82,6 +83,7 @@ export default function DatasetUpload({ pipeline, onUploadComplete, onDelete, on
         column_info: data.column_info,
         dataset_preview: data.preview,
         dataset_json: data.dataset,
+        ai_insights: data.ai_insights
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to upload file');
@@ -98,7 +100,7 @@ export default function DatasetUpload({ pipeline, onUploadComplete, onDelete, on
 
   // CHECK LOGIC: This ensures both pipeline state and local state are clear
   // If pipeline.dataset_name is undefined AND uploadedData is null, then hasData is false.
-  const hasData = !!pipeline.dataset_name || !!uploadedData; 
+  const hasData = !!pipeline.dataset_name || !!uploadedData;
 
   return (
     <div className="space-y-6">
@@ -114,11 +116,10 @@ export default function DatasetUpload({ pipeline, onUploadComplete, onDelete, on
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
-          className={`group backdrop-blur-xl border-2 border-dashed rounded-xl p-12 text-center transition-all duration-300 relative overflow-hidden ${
-            isDragging
-              ? 'border-cyan-400/50 bg-white/10 hover:bg-white/15'
-              : 'border-white/20 bg-white/5 hover:border-white/30 hover:bg-white/10'
-          } hover:shadow-glow hover:-translate-y-1 animate-slide-up delay-100`}
+          className={`group backdrop-blur-xl border-2 border-dashed rounded-xl p-12 text-center transition-all duration-300 relative overflow-hidden ${isDragging
+            ? 'border-cyan-400/50 bg-white/10 hover:bg-white/15'
+            : 'border-white/20 bg-white/5 hover:border-white/30 hover:bg-white/10'
+            } hover:shadow-glow hover:-translate-y-1 animate-slide-up delay-100`}
         >
           <div className="absolute inset-0 bg-gradient-to-r from-cyan-400/5 to-blue-400/5 opacity-0 group-hover:opacity-100 transition-opacity blur-sm"></div>
           <div className="relative flex flex-col items-center gap-4 z-10">
@@ -218,11 +219,10 @@ export default function DatasetUpload({ pipeline, onUploadComplete, onDelete, on
               {pipeline.column_info.map((col) => (
                 <div
                   key={col.name}
-                  className={`group px-3 py-1.5 rounded-lg text-sm font-medium backdrop-blur-sm border border-white/10 transition-all duration-200 hover:scale-105 hover:shadow-glow ${
-                    col.type === 'numeric'
-                      ? 'bg-gradient-to-r from-cyan-500/10 to-blue-500/10 text-cyan-300'
-                      : 'bg-gradient-to-r from-purple-500/10 to-indigo-500/10 text-purple-300'
-                  }`}
+                  className={`group px-3 py-1.5 rounded-lg text-sm font-medium backdrop-blur-sm border border-white/10 transition-all duration-200 hover:scale-105 hover:shadow-glow ${col.type === 'numeric'
+                    ? 'bg-gradient-to-r from-cyan-500/10 to-blue-500/10 text-cyan-300'
+                    : 'bg-gradient-to-r from-purple-500/10 to-indigo-500/10 text-purple-300'
+                    }`}
                 >
                   {col.name}
                   <span className="ml-1 text-xs opacity-75">({col.type})</span>
@@ -283,29 +283,7 @@ export default function DatasetUpload({ pipeline, onUploadComplete, onDelete, on
         </div>
       )}
 
-      <style jsx>{`
-        @keyframes slide-up {
-          from { 
-            opacity: 0; 
-            transform: translateY(20px); 
-          }
-          to { 
-            opacity: 1; 
-            transform: translateY(0); 
-          }
-        }
-        .animate-slide-up {
-          animation: slide-up 0.6s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
-        }
-        .delay-100 { animation-delay: 0.1s; }
-        .delay-200 { animation-delay: 0.2s; }
-        .delay-300 { animation-delay: 0.3s; }
-        .delay-400 { animation-delay: 0.4s; }
-        .delay-500 { animation-delay: 0.5s; }
-        .shadow-glow {
-          box-shadow: 0 25px 50px -12px rgba(6, 182, 212, 0.4), 0 0 0 1px rgba(6, 182, 212, 0.1), 0 0 30px rgba(6, 182, 212, 0.15);
-        }
-      `}</style>
+
     </div>
   );
 }

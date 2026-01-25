@@ -108,13 +108,39 @@ def upload_dataset():
         preview_data = df.head(5).fillna('').to_dict('records')
         dataset_json = df.to_json(orient='records')
 
+        # --- AI INSIGHTS GENERATION ---
+        missing_count = df.isnull().sum().to_dict()
+        duplicate_count = df.duplicated().sum()
+        
+        # Determine dataset size health
+        size_health = "Tiny" if len(df) < 50 else "Small" if len(df) < 200 else "Good"
+        
+        insight_messages = []
+        if duplicate_count > 0:
+            insight_messages.append(f"Found {duplicate_count} duplicate rows. Consider removing them.")
+        
+        missing_cols = [k for k, v in missing_count.items() if v > 0]
+        if missing_cols:
+            insight_messages.append(f"Missing values detected in: {', '.join(missing_cols[:3])}{'...' if len(missing_cols)>3 else ''}.")
+            
+        if len(df) < 50:
+            insight_messages.append("Dataset is very small (<50 rows). Models might memorize the data instead of learning.")
+
+        ai_insights = {
+            'missing_values': {k: int(v) for k, v in missing_count.items() if v > 0},
+            'duplicate_rows': int(duplicate_count),
+            'dataset_health': size_health,
+            'messages': insight_messages
+        }
+
         return jsonify({
             'success': True,
             'rows': len(df),
             'columns': len(df.columns),
             'column_info': column_info,
             'preview': preview_data,
-            'dataset': dataset_json
+            'dataset': dataset_json,
+            'ai_insights': ai_insights
         }), 200
 
     except Exception as e:
@@ -122,6 +148,132 @@ def upload_dataset():
             'error': f'Error processing file: {str(e)}',
             'traceback': traceback.format_exc()
         }), 500
+
+# Helper: Train a single model and return simple metrics
+def _train_and_evaluate(X_train, X_test, y_train, y_test, model_type, is_classification):
+    # Determine Model
+    if is_classification:
+        if model_type == 'logistic_regression':
+            model = LogisticRegression(max_iter=1000)
+            name = "Logistic Regression"
+        else:
+            model = DecisionTreeClassifier(random_state=42)
+            name = "Decision Tree"
+    else:
+        if model_type == 'linear_regression' or model_type == 'logistic_regression': # mapped fro frontend
+            model = LinearRegression()
+            name = "Linear Regression"
+        else:
+            model = DecisionTreeRegressor(random_state=42)
+            name = "Decision Tree Regressor"
+            
+    model.fit(X_train, y_train)
+    y_pred = model.predict(X_test)
+    
+    if is_classification:
+        score = float(accuracy_score(y_test, y_pred))
+        metric_name = "accuracy"
+        pred_series = pd.Series(y_pred)
+        dist_dict = pred_series.value_counts().to_dict()
+        predictions_distribution = {str(k): int(v) for k, v in dist_dict.items()}
+        class_report = classification_report(y_test, y_pred, output_dict=True, zero_division=0)
+    else:
+        score = float(r2_score(y_test, y_pred))
+        metric_name = "r2_score"
+        predictions_distribution = {}
+        class_report = None
+        
+    return {
+        "name": name,
+        "score": score,
+        "metric": metric_name,
+        "confusion_matrix": confusion_matrix(y_test, y_pred).tolist() if is_classification else None,
+        "predictions_distribution": predictions_distribution,
+        "classification_report": class_report
+    }
+
+@app.route('/compare-models', methods=['POST'])
+def compare_models():
+    try:
+        data = request.json
+        dataset_json = data.get('dataset')
+        target_column = data.get('target_column')
+        preprocessing = data.get('preprocessing', {})
+        train_split = data.get('train_split', 0.8)
+
+        # 1. Prepare Data (Same logic as train_model)
+        df = pd.DataFrame(json.loads(dataset_json))
+        
+        y = df[target_column]
+        is_classification = y.dtype in ['int64', 'object'] and y.nunique() <= 20
+        
+        if not is_classification and y.dtype == 'object':
+             return jsonify({
+                 'error': f"Target '{target_column}' is text/categorical but has {y.nunique()} unique values. This is too many for classification, and Regression requires numbers."
+             }), 400
+        
+        X = df.drop(columns=[target_column])
+        numeric_columns = X.select_dtypes(include=[np.number]).columns.tolist()
+        
+        if not numeric_columns:
+             return jsonify({'error': 'No numeric features available'}), 400
+             
+        X = X[numeric_columns]
+        # Coerce to numeric to ensure no hidden strings cause crashes
+        for col in X.columns:
+            X[col] = pd.to_numeric(X[col], errors='coerce')
+        
+        X = X.fillna(X.mean())
+
+        if preprocessing.get('standardization'):
+            X = pd.DataFrame(StandardScaler().fit_transform(X), columns=X.columns)
+        elif preprocessing.get('normalization'):
+            X = pd.DataFrame(MinMaxScaler().fit_transform(X), columns=X.columns)
+
+        X_train, X_test, y_train, y_test = train_test_split(X, y, train_size=train_split, random_state=42)
+
+        # 2. Train Both Candidates
+        model_a_type = 'logistic_regression'
+        model_b_type = 'decision_tree'
+        
+        result_a = _train_and_evaluate(X_train, X_test, y_train, y_test, model_a_type, is_classification)
+        result_b = _train_and_evaluate(X_train, X_test, y_train, y_test, model_b_type, is_classification)
+        
+        # 3. Compare
+        summary = sorted([result_a, result_b], key=lambda x: x['score'], reverse=True)
+        winner = summary[0]
+        loser = summary[1]
+        
+        # 4. Reasoning Generation
+        diff = (winner['score'] - loser['score'])
+        reason = ""
+        
+        if abs(diff) < 0.02:
+            reason = "Both models performed similarly! This means the data pattern is robust and likely easy to capture."
+        elif winner['name'].startswith("Decision Tree"):
+            reason = f"Decision Tree won by {(diff*100):.1f}%. This suggests your data has complex, non-linear patterns that a simple line/curve couldn't capture."
+        else:
+            reason = f"{winner['name']} won by {(diff*100):.1f}%. This suggests your data has a clear linear trend, and the simple model generalized better than the complex Tree."
+
+        return jsonify({
+            'success': True,
+            'task_type': 'classification' if is_classification else 'regression',
+            'winner': winner,
+            'leaderboard': summary,
+            'reasoning': reason,
+            'metrics': {
+                'train_size': len(X_train),
+                'test_size': len(X_test)
+            }
+        }), 200
+
+    except Exception as e:
+        error_msg = traceback.format_exc()
+        # Write to log file for debugging
+        with open("error_log.txt", "w") as f:
+            f.write(error_msg)
+        print("ERROR IN COMPARE_MODELS:", error_msg) # Print to stdout as well
+        return jsonify({'error': str(e)}), 500
 
 # =========================================================
 # 🚀 TRAIN MODEL
@@ -189,23 +341,57 @@ def train_model():
         model.fit(X_train, y_train)
         y_pred = model.predict(X_test)
 
+        # Metrics & Visualization Data
+        train_size = len(X_train)
+        test_size = len(X_test)
+        feature_count = X.shape[1]
+        
+        # Predictions distribution
         if is_classification:
-            return jsonify({
-                'success': True,
+            # Convert numpy types to native Python types for JSON serialization
+            pred_series = pd.Series(y_pred)
+            dist_dict = pred_series.value_counts().to_dict()
+            predictions_distribution = {str(k): int(v) for k, v in dist_dict.items()}
+        else:
+            predictions_distribution = {}
+
+        common_response = {
+            'success': True,
+            'metrics': {
+                'train_size': int(train_size),
+                'test_size': int(test_size),
+            },
+            'visualization_data': {
+                'feature_count': int(feature_count),
+                'predictions_distribution': predictions_distribution
+            }
+        }
+
+        if is_classification:
+            acc = float(accuracy_score(y_test, y_pred))
+            common_response.update({
                 'task_type': 'classification',
-                'accuracy': float(accuracy_score(y_test, y_pred)),
+                'accuracy': acc,
                 'confusion_matrix': confusion_matrix(y_test, y_pred).tolist(),
                 'classification_report': classification_report(
                     y_test, y_pred, output_dict=True, zero_division=0
                 )
-            }), 200
+            })
+            # Add specific metrics for classification
+            common_response['metrics']['accuracy'] = acc
         else:
-            return jsonify({
-                'success': True,
+            mse = float(mean_squared_error(y_test, y_pred))
+            r2 = float(r2_score(y_test, y_pred))
+            common_response.update({
                 'task_type': 'regression',
-                'mse': float(mean_squared_error(y_test, y_pred)),
-                'r2_score': float(r2_score(y_test, y_pred))
-            }), 200
+                'mse': mse,
+                'r2_score': r2
+            })
+            # Add specific metrics for regression
+            common_response['metrics']['mse'] = mse
+            common_response['metrics']['r2_score'] = r2
+            
+        return jsonify(common_response), 200
 
     except Exception as e:
         traceback.print_exc()

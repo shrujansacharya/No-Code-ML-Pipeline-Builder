@@ -22,8 +22,14 @@ export interface Pipeline {
   column_info: ColumnInfo[];
   preprocessing_config: PreprocessingConfig;
   train_test_split: number;
-  selected_model?: 'logistic_regression' | 'decision_tree';
+  selected_model?: 'logistic_regression' | 'decision_tree' | 'linear_regression' | 'decision_tree_regressor' | 'auto_compare';
   dataset_preview: any[];
+  ai_insights?: {
+    missing_values: Record<string, number>;
+    duplicate_rows: number;
+    dataset_health: string;
+    messages: string[];
+  };
 }
 
 export interface ModelResult {
@@ -33,6 +39,9 @@ export interface ModelResult {
   accuracy?: number; // Only for classification
   mse?: number; // Only for regression
   r2_score?: number; // Only for regression
+  leaderboard?: { name: string; score: number; metric: string }[];
+  reasoning?: string;
+  winner?: { name: string; score: number };
   metrics: {
     classification_report?: any;
     confusion_matrix?: number[][];
@@ -46,6 +55,9 @@ export interface ModelResult {
     class_distribution?: any;
     predictions_distribution?: any;
     feature_count: number;
+    leaderboard?: { name: string; score: number; metric: string }[];
+    reasoning?: string;
+    winner?: { name: string; score: number };
   };
   created_at?: string;
 }

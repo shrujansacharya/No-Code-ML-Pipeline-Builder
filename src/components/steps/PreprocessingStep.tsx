@@ -56,21 +56,19 @@ export default function PreprocessingStep({ pipeline, onConfigChange }: Preproce
       <div className="space-y-4">
         <div
           onClick={() => handleToggle('standardization')}
-          className={`group cursor-pointer backdrop-blur-xl border-2 rounded-xl p-6 transition-all duration-300 overflow-hidden relative shadow-xl hover:shadow-glow hover:-translate-y-1 hover:scale-105 active:scale-95 ${
-            config.standardization
+          className={`group cursor-pointer backdrop-blur-xl border-2 rounded-xl p-6 transition-all duration-300 overflow-hidden relative shadow-xl hover:shadow-glow hover:-translate-y-1 hover:scale-105 active:scale-95 ${config.standardization
               ? 'border-cyan-400/50 bg-gradient-to-r from-cyan-500/10 to-blue-500/10'
               : 'border-white/15 bg-white/5 hover:border-white/25 hover:bg-white/10'
-          } animate-slide-up delay-200`}
+            } animate-slide-up delay-200`}
         >
           <div className="absolute inset-0 bg-gradient-to-r from-cyan-400/5 to-blue-400/5 opacity-0 group-hover:opacity-100 transition-opacity blur-sm"></div>
           <div className="relative flex items-start gap-4 z-10">
             <div className="flex-shrink-0 mt-1 relative">
               <div
-                className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all duration-300 ${
-                  config.standardization
+                className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all duration-300 ${config.standardization
                     ? 'border-cyan-400 bg-gradient-to-r from-cyan-500 to-blue-600'
                     : 'border-white/20 bg-white/5'
-                }`}
+                  }`}
               >
                 {config.standardization && (
                   <div className="w-3 h-3 bg-white rounded-full shadow-sm" />
@@ -104,21 +102,19 @@ export default function PreprocessingStep({ pipeline, onConfigChange }: Preproce
 
         <div
           onClick={() => handleToggle('normalization')}
-          className={`group cursor-pointer backdrop-blur-xl border-2 rounded-xl p-6 transition-all duration-300 overflow-hidden relative shadow-xl hover:shadow-glow hover:-translate-y-1 hover:scale-105 active:scale-95 ${
-            config.normalization
+          className={`group cursor-pointer backdrop-blur-xl border-2 rounded-xl p-6 transition-all duration-300 overflow-hidden relative shadow-xl hover:shadow-glow hover:-translate-y-1 hover:scale-105 active:scale-95 ${config.normalization
               ? 'border-green-400/50 bg-gradient-to-r from-green-500/10 to-emerald-500/10'
               : 'border-white/15 bg-white/5 hover:border-white/25 hover:bg-white/10'
-          } animate-slide-up delay-300`}
+            } animate-slide-up delay-300`}
         >
           <div className="absolute inset-0 bg-gradient-to-r from-green-400/5 to-emerald-400/5 opacity-0 group-hover:opacity-100 transition-opacity blur-sm"></div>
           <div className="relative flex items-start gap-4 z-10">
             <div className="flex-shrink-0 mt-1 relative">
               <div
-                className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all duration-300 ${
-                  config.normalization
+                className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all duration-300 ${config.normalization
                     ? 'border-green-400 bg-gradient-to-r from-green-500 to-emerald-600'
                     : 'border-white/20 bg-white/5'
-                }`}
+                  }`}
               >
                 {config.normalization && (
                   <div className="w-3 h-3 bg-white rounded-full shadow-sm" />
@@ -149,21 +145,19 @@ export default function PreprocessingStep({ pipeline, onConfigChange }: Preproce
 
         <button
           onClick={() => onConfigChange({})}
-          className={`group cursor-pointer backdrop-blur-xl border-2 rounded-xl p-6 transition-all duration-300 overflow-hidden relative shadow-xl hover:shadow-glow hover:-translate-y-1 hover:scale-105 active:scale-95 ${
-            !hasSelection
+          className={`group cursor-pointer backdrop-blur-xl border-2 rounded-xl p-6 transition-all duration-300 overflow-hidden relative shadow-xl hover:shadow-glow hover:-translate-y-1 hover:scale-105 active:scale-95 ${!hasSelection
               ? 'border-gray-400/50 bg-gradient-to-r from-gray-500/10 to-gray-600/10'
               : 'border-white/15 bg-white/5 hover:border-white/25 hover:bg-white/10'
-          } animate-slide-up delay-400`}
+            } animate-slide-up delay-400`}
         >
           <div className="absolute inset-0 bg-gradient-to-r from-gray-400/5 to-gray-500/5 opacity-0 group-hover:opacity-100 transition-opacity blur-sm"></div>
           <div className="relative flex items-start gap-4 z-10">
             <div className="flex-shrink-0 mt-1 relative">
               <div
-                className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all duration-300 ${
-                  !hasSelection
+                className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all duration-300 ${!hasSelection
                     ? 'border-gray-400 bg-gradient-to-r from-gray-500 to-gray-600'
                     : 'border-white/20 bg-white/5'
-                }`}
+                  }`}
               >
                 {!hasSelection && (
                   <div className="w-3 h-3 bg-white rounded-full shadow-sm" />
@@ -205,29 +199,7 @@ export default function PreprocessingStep({ pipeline, onConfigChange }: Preproce
         </div>
       </div>
 
-      <style jsx>{`
-        @keyframes slide-up {
-          from { 
-            opacity: 0; 
-            transform: translateY(20px); 
-          }
-          to { 
-            opacity: 1; 
-            transform: translateY(0); 
-          }
-        }
-        .animate-slide-up {
-          animation: slide-up 0.6s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
-        }
-        .delay-100 { animation-delay: 0.1s; }
-        .delay-200 { animation-delay: 0.2s; }
-        .delay-300 { animation-delay: 0.3s; }
-        .delay-400 { animation-delay: 0.4s; }
-        .delay-500 { animation-delay: 0.5s; }
-        .shadow-glow {
-          box-shadow: 0 25px 50px -12px rgba(6, 182, 212, 0.4), 0 0 0 1px rgba(6, 182, 212, 0.1), 0 0 30px rgba(6, 182, 212, 0.15);
-        }
-      `}</style>
+
     </div>
   );
 }
