@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { ArrowRight, Play, Loader2, AlertCircle } from 'lucide-react';
+import { ArrowRight, Play, Loader2, AlertCircle, CheckCircle } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import type { Pipeline, ModelResult, PreprocessingConfig, ColumnInfo } from '../types/pipeline';
 import PipelineFlow from './PipelineFlow';
@@ -8,14 +8,12 @@ import PreprocessingStep from './steps/PreprocessingStep';
 import TrainTestSplit from './steps/TrainTestSplit';
 import ModelSelection from './steps/ModelSelection';
 import ResultsView from './steps/ResultsView';
-import AIInsights from './AIInsights';
+import TrainingScreen from './TrainingScreen';
 
-// NEW: Define props interface for Workspace
 interface WorkspaceProps {
   onGoBack: () => void;
 }
 
-// Updated component signature to accept onGoBack prop
 export default function Workspace({ onGoBack }: WorkspaceProps) {
   const [pipeline, setPipeline] = useState<Pipeline>({
     current_step: 'dataset',
@@ -26,6 +24,10 @@ export default function Workspace({ onGoBack }: WorkspaceProps) {
     dataset_preview: [],
   });
 
+  // ... (rest of state and functions remain the same)
+
+  // NOTE: skipping to the return statement and the specific block modification
+
   const [result, setResult] = useState<ModelResult | null>(null);
   const [isRunning, setIsRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,11 +36,9 @@ export default function Workspace({ onGoBack }: WorkspaceProps) {
   const [showTargetSelector, setShowTargetSelector] = useState(false);
 
   useEffect(() => {
-    // Start fresh each time the page loads - don't load previous pipelines
+    // Start fresh each time the page loads
     createNewPipeline();
   }, []);
-
-
 
   const createNewPipeline = async () => {
     try {
@@ -64,28 +64,15 @@ export default function Workspace({ onGoBack }: WorkspaceProps) {
     }
   };
 
-
-
   const updatePipeline = async (updates: Partial<Pipeline>) => {
     const newPipeline = { ...pipeline, ...updates };
     setPipeline(newPipeline);
 
     if (pipeline.id) {
       try {
-        // Create a copy of updates to filter out fields that don't exist in Supabase
         const dbUpdates: any = { ...updates };
-
-        // Remove client-only fields
         delete dbUpdates.ai_insights;
-        delete dbUpdates.dataset_preview; // Assuming this might be large or separately handled? No, usually preview is stored. 
-        // Actually, dataset_preview IS stored, but ai_insights is new.
-
-        // If selected_model is 'auto_compare', Supabase might reject it if it expects an ENUM.
-        // Or if we simply store it as null in DB for now?
-        // Let's assume 'selected_model' is a text column, so 'auto_compare' is fine.
-        // But if it is failing, safe bet is to NOT send it if it's 'auto_compare' if we suspect strict constraints.
-        // However, 'auto_compare' is critical state. 
-        // Let's only remove 'ai_insights' first. The 400 is almost certainly ai_insights.
+        delete dbUpdates.dataset_preview;
 
         await supabase.from('pipelines').update(dbUpdates).eq('id', pipeline.id);
       } catch (err) {
@@ -104,49 +91,175 @@ export default function Workspace({ onGoBack }: WorkspaceProps) {
     ai_insights?: any;
   }) => {
     setDatasetJson(data.dataset_json);
+
+    // Auto-detect target
+    const target = data.column_info.find(
+      (col) => col.type === 'categorical' && col.unique_values <= 20
+    );
+    if (target) {
+      setTargetColumn(target.name);
+    }
+
     await updatePipeline({
       dataset_name: data.dataset_name,
       dataset_rows: data.dataset_rows,
       dataset_columns: data.dataset_columns,
       column_info: data.column_info,
       dataset_preview: data.dataset_preview,
+      status: 'draft',
       ai_insights: data.ai_insights
     });
-    // Don't show target selector immediately - wait for user to click Next
   };
 
-  const handleDeleteDataset = async () => {
+  const handleDatasetDelete = async () => {
     setDatasetJson(null);
     setTargetColumn(null);
     setShowTargetSelector(false);
+
     await updatePipeline({
       dataset_name: undefined,
-      dataset_rows: undefined,
-      dataset_columns: undefined,
+      dataset_rows: 0,
+      dataset_columns: 0,
       column_info: [],
       dataset_preview: [],
+      status: 'draft',
       current_step: 'dataset',
+      ai_insights: undefined
     });
   };
 
-  const handlePreprocessingChange = (config: PreprocessingConfig) => {
-    updatePipeline({ preprocessing_config: config });
+  const handlePreprocessingChange = async (config: PreprocessingConfig) => {
+    await updatePipeline({ preprocessing_config: config });
   };
 
-  const handleSplitChange = (split: number) => {
-    updatePipeline({ train_test_split: split });
+  const handleSplitChange = async (split: number) => {
+    await updatePipeline({ train_test_split: split });
   };
 
-  const handleModelSelect = (model: 'logistic_regression' | 'decision_tree' | 'auto_compare') => {
-    updatePipeline({ selected_model: model });
+  const handleModelSelect = async (modelId: string) => {
+    // @ts-ignore
+    await updatePipeline({ selected_model: modelId as any });
+  };
+
+  const handleReset = () => {
+    setResult(null);
+    handleDatasetDelete(); // Or just reset step to dataset? Usually users want to start fresh with new data.
+    createNewPipeline(); // Clean slate
   };
 
   const handleStepChange = (step: Pipeline['current_step']) => {
     updatePipeline({ current_step: step });
   };
 
+  const handleBack = () => {
+    onGoBack();
+  };
+
+  const renderStepContent = () => {
+    switch (pipeline.current_step) {
+      case 'dataset':
+        return (
+          <>
+            {!showTargetSelector ? (
+              <DatasetUpload
+                pipeline={pipeline}
+                onUploadComplete={handleDatasetUpload}
+                onDelete={handleDatasetDelete}
+                onNext={() => setShowTargetSelector(true)}
+                showTargetSelector={showTargetSelector}
+              />
+            ) : (
+              <div className="animate-slide-up">
+                <div className="flex items-center justify-between mb-4">
+                  <div>
+                    <h3 className="text-2xl font-bold text-white">Select Target Variable</h3>
+                    <p className="text-gray-400 text-sm mt-1">Which column do you want to predict?</p>
+                  </div>
+                  <button
+                    onClick={() => setShowTargetSelector(false)}
+                    className="text-xs text-gray-500 hover:text-white underline"
+                  >
+                    Changed mind? Re-upload
+                  </button>
+                </div>
+
+                <div className="mb-6 flex items-start gap-3 p-3 bg-green-500/10 border border-green-500/20 rounded-lg text-sm text-green-200">
+                  <div className="text-lg mt-0.5">💡</div>
+                  <div>
+                    <span className="font-bold text-green-400">Green Cards</span> indicate recommended target variables (e.g. categorical columns with 2-20 classes).
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {pipeline.column_info.map((col) => {
+                    const totalRows = pipeline.dataset_rows || 100;
+                    const isSuitableTarget =
+                      col.type === 'categorical' &&
+                      col.unique_values > 1 &&
+                      col.unique_values <= 20 &&
+                      col.unique_values < totalRows;
+
+                    return (
+                      <button
+                        key={col.name}
+                        onClick={() => setTargetColumn(col.name)}
+                        className={`group p-4 rounded-xl border-2 text-left transition-all duration-300 relative overflow-hidden ${targetColumn === col.name
+                          ? 'border-cyan-400 bg-gradient-to-r from-cyan-500/10 to-blue-500/10 shadow-lg shadow-cyan-500/20 ring-1 ring-cyan-400/20 z-10 scale-[1.02]'
+                          : isSuitableTarget
+                            ? 'border-emerald-500/50 bg-gradient-to-br from-emerald-500/10 via-emerald-500/5 to-transparent hover:border-emerald-400 hover:shadow-[0_0_20px_-5px_rgba(16,185,129,0.3)] hover:bg-emerald-500/10'
+                            : 'border-white/5 bg-white/5 opacity-60 hover:opacity-100 hover:border-white/20'
+                          }`}
+                      >
+                        {isSuitableTarget && !targetColumn && (
+                          <div className="absolute top-0 right-0 p-1.5 bg-emerald-500 text-black rounded-bl-lg">
+                            <div className="text-[10px] font-bold uppercase tracking-tighter leading-none px-1">Rec</div>
+                          </div>
+                        )}
+                        <div className="flex items-center justify-between mb-2">
+                          <div className={`font-bold text-lg tracking-tight ${isSuitableTarget ? 'text-emerald-300 group-hover:text-emerald-200' : 'text-white'}`}>{col.name}</div>
+                          {isSuitableTarget && <div className="text-emerald-400 text-lg group-hover:scale-110 transition-transform shadow-emerald-500/50 drop-shadow-sm">✨</div>}
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <div className="flex items-center justify-between text-xs text-gray-400 font-mono">
+                            <span>TYPE</span>
+                            <span className="uppercase text-white/70">{col.type}</span>
+                          </div>
+                          <div className="flex items-center justify-between text-xs text-gray-400 font-mono">
+                            <span>CLASSES</span>
+                            <span className="text-white/70">{col.unique_values}</span>
+                          </div>
+                        </div>
+
+                        {targetColumn === col.name && (
+                          <div className="mt-3 pt-3 border-t border-cyan-500/20 flex items-center gap-2 text-cyan-300 text-xs font-bold uppercase tracking-wider">
+                            <CheckCircle className="w-3 h-3" /> Selected Target
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </>
+        );
+      case 'preprocessing':
+        return (
+          <PreprocessingStep pipeline={pipeline} onConfigChange={handlePreprocessingChange} />
+        );
+      case 'split':
+        return <TrainTestSplit pipeline={pipeline} onSplitChange={handleSplitChange} />;
+      case 'model':
+        return <ModelSelection pipeline={pipeline} onModelSelect={handleModelSelect} />;
+      case 'results':
+        return <ResultsView result={result} pipeline={pipeline} onReset={handleReset} />;
+      default:
+        return null;
+    }
+  };
+
   const handleNext = () => {
-    // If we're on dataset step and have uploaded data but no target selected, show target selector
     if (pipeline.current_step === 'dataset' && pipeline.dataset_name && !targetColumn) {
       setShowTargetSelector(true);
       return;
@@ -257,121 +370,17 @@ export default function Workspace({ onGoBack }: WorkspaceProps) {
     }
   };
 
-  const handleReset = async () => {
-    setResult(null);
-    setDatasetJson(null);
-    setTargetColumn(null);
-    setShowTargetSelector(false);
-    setError(null);
-    await createNewPipeline();
-  };
-
-  // UPDATED: Function attached to the back button
-  const handleBack = () => {
-    // Call the prop function passed from the parent App component
-    onGoBack();
-  };
-
-
-  const renderStepContent = () => {
-    switch (pipeline.current_step) {
-      case 'dataset':
-        return (
-          <>
-            <DatasetUpload pipeline={pipeline} onUploadComplete={handleDatasetUpload} onDelete={handleDeleteDataset} onNext={handleNext} showTargetSelector={showTargetSelector} />
-            {pipeline.ai_insights && <AIInsights insights={pipeline.ai_insights} />}
-            {showTargetSelector && pipeline.column_info.length > 0 && (
-              <div className="mt-6 backdrop-blur-xl bg-white/8 border border-white/15 rounded-xl p-6 shadow-xl">
-                <h3 className="font-semibold text-white mb-3 drop-shadow-sm">
-                  Select Target Column (What to Predict)
-                </h3>
-                <p className="text-sm text-gray-300 mb-4 drop-shadow-sm">
-                  Choose the column that contains the values you want your model to predict
-                </p>
-                <div className="grid grid-cols-2 gap-3">
-                  {pipeline.column_info.map((col) => {
-                    // More accurate target detection logic
-                    const totalRows = pipeline.dataset_rows || 0;
-                    const isCategorical = col.type === 'categorical' ||
-                      (col.dtype === 'int64' && col.unique_values <= Math.min(20, totalRows * 0.3));
-                    const isSuitableTarget = isCategorical &&
-                      col.unique_values >= 2 &&
-                      col.unique_values <= Math.min(20, totalRows * 0.5) &&
-                      col.unique_values < totalRows; // Not all unique values
-
-                    return (
-                      <button
-                        key={col.name}
-                        onClick={() => setTargetColumn(col.name)}
-                        className={`group p-3 rounded-lg border-2 text-left transition-all duration-200 hover:scale-[1.02] hover:shadow-lg ${targetColumn === col.name
-                          ? 'border-cyan-400 bg-gradient-to-r from-cyan-500/10 to-blue-500/10 shadow-cyan-500/30'
-                          : isSuitableTarget
-                            ? 'border-green-400/50 bg-gradient-to-r from-green-500/10 to-emerald-500/10 hover:border-green-400/70'
-                            : 'border-white/10 bg-white/5 hover:border-white/20'
-                          }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <div className="font-medium text-white">{col.name}</div>
-                            <div className="text-xs text-gray-300">{col.type} • {col.unique_values} unique</div>
-                            {isSuitableTarget && (
-                              <div className="text-xs text-green-300 font-medium mt-1">
-                                ✓ Excellent target class ({col.unique_values} classes)
-                              </div>
-                            )}
-                            {!isSuitableTarget && col.type === 'categorical' && (
-                              <div className="text-xs text-orange-300 mt-1">
-                                ⚠️ Too many classes ({col.unique_values})
-                              </div>
-                            )}
-                          </div>
-                          {isSuitableTarget && (
-                            <div className="text-green-300 text-sm">🎯</div>
-                          )}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-                {targetColumn && (
-                  <div className="mt-4 p-3 bg-gradient-to-r from-green-500/10 to-emerald-500/10 border border-green-400/20 rounded-lg">
-                    <p className="text-sm text-green-200">
-                      <strong>Target:</strong> {targetColumn}
-                    </p>
-                  </div>
-                )}
-                <div className="mt-4 p-3 bg-gradient-to-r from-blue-500/10 to-cyan-500/10 border border-blue-400/20 rounded-lg">
-                  <p className="text-sm text-cyan-200">
-                    <strong>💡 Tip:</strong> Look for columns marked with 🎯 - these are suitable as target variables for machine learning (categorical with 2-20 unique classes).
-                  </p>
-                </div>
-              </div>
-            )}
-          </>
-        );
-      case 'preprocessing':
-        return (
-          <PreprocessingStep pipeline={pipeline} onConfigChange={handlePreprocessingChange} />
-        );
-      case 'split':
-        return <TrainTestSplit pipeline={pipeline} onSplitChange={handleSplitChange} />;
-      case 'model':
-        return <ModelSelection pipeline={pipeline} onModelSelect={handleModelSelect} />;
-      case 'results':
-        return <ResultsView result={result} pipeline={pipeline} onReset={handleReset} />;
-      default:
-        return null;
-    }
-  };
-
   return (
     <div className="min-h-screen lg:h-screen flex flex-col bg-gray-900 relative overflow-hidden">
-      {/* Optional subtle gradient for depth, no animation */}
+      {/* Background */}
       <div className="absolute inset-0 opacity-5 pointer-events-none">
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-blue-900/50 via-gray-900 to-gray-900"></div>
       </div>
 
-      {/* ERROR BAR (Moved up) */}
+      {/* TOP: PIPELINE FLOW (Horizontal) */}
+      <PipelineFlow pipeline={pipeline} onStepClick={handleStepChange} onBack={handleBack} />
+
+      {/* ERROR BAR */}
       {error && (
         <div className="backdrop-blur-sm bg-red-900/20 border-b border-red-400/20 px-4 lg:px-6 py-3 flex items-center gap-3 relative z-20">
           <AlertCircle className="w-5 h-5 text-red-300 flex-shrink-0" />
@@ -379,92 +388,87 @@ export default function Workspace({ onGoBack }: WorkspaceProps) {
         </div>
       )}
 
-      {/* MAIN LAYOUT */}
-      <div className="flex-1 flex flex-row overflow-hidden relative z-10">
+      {/* MAIN CONTENT AREA */}
+      <div className="flex-1 overflow-y-auto p-4 lg:p-8 custom-scrollbar relative z-10 w-full">
+        <div className="max-w-5xl mx-auto pb-20"> {/* pb-20 for bottom breathing room */}
 
-        {/* LEFT PANEL: Pipeline Flow (Vertical Sidebar always) */}
-        <div className="w-20 lg:w-64 flex-shrink-0 border-r border-gray-700 bg-gray-900/50 custom-scrollbar overflow-visible z-20 transition-all duration-300">
-          {/* Pipeline flow component handles its own scrolling and header */}
-          <PipelineFlow pipeline={pipeline} onStepClick={handleStepChange} onBack={handleBack} />
-        </div>
+          {isRunning ? (
+            <div className="py-20 animate-fade-in">
+              <TrainingScreen />
+            </div>
+          ) : (
+            <>
+              {/* Run Pipeline & Next Button Controls (Sticky or at top of content) */}
+              <div className="flex flex-col sm:flex-row justify-center sm:justify-between items-start sm:items-center gap-4 mb-8">
+                <h1 className="text-2xl lg:text-3xl font-extrabold text-white tracking-tight">
+                  {pipeline.current_step === 'preprocessing' ? 'Feature Engineering' :
+                    pipeline.current_step.charAt(0).toUpperCase() + pipeline.current_step.slice(1)}
+                </h1>
 
-        {/* CENTER PANEL: Step Content */}
-        <div className="flex-1 overflow-y-auto p-4 lg:p-8 custom-scrollbar">
-          <div className="max-w-4xl mx-auto">
+                <div className="flex items-center gap-4 w-full sm:w-auto">
+                  {/* Run Pipeline Button */}
+                  {pipeline.current_step !== 'results' && canRunPipeline() && (
+                    <button
+                      onClick={handleRunPipeline}
+                      disabled={isRunning}
+                      className="group flex-1 sm:flex-none relative flex items-center justify-center gap-2 px-6 py-3 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700 text-white font-semibold rounded-xl shadow-xl transition-all duration-300 transform hover:scale-105 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed overflow-hidden"
+                    >
+                      {isRunning ? (
+                        <>
+                          <Loader2 className="w-5 h-5 animate-spin" />
+                          <span className="whitespace-nowrap">Running...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
+                          <span className="whitespace-nowrap">Run Pipeline</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+              </div>
 
-            {/* IN-CONTENT RUN BUTTON AND EXPLANATION TOGGLE */}
-            <div className="flex flex-col sm:flex-row justify-center sm:justify-between items-start sm:items-center gap-4 mb-6 lg:mb-8">
-              <h1 className="text-2xl lg:text-3xl font-extrabold text-white">
-                {/* Dynamically display step title or a default */}
-                {pipeline.current_step.charAt(0).toUpperCase() + pipeline.current_step.slice(1)} Step
-              </h1>
-              <div className="flex items-center gap-4 w-full sm:w-auto">
+              {/* STEP CONTENT */}
+              {renderStepContent()}
 
-                {/* Run Pipeline Button (Visible when controls are ready) */}
-                {pipeline.current_step !== 'results' && canRunPipeline() && (
+              {/* Navigation Buttons (Bottom) */}
+              <div className="mt-10 flex justify-end gap-4">
+                {/* Conditionally show NEXT button */}
+                {pipeline.current_step !== 'results' && canProceed() && pipeline.current_step !== 'model' && (
+                  <button
+                    onClick={handleNext}
+                    className="w-full sm:w-auto group relative flex items-center justify-center gap-2 px-6 py-3 bg-white/10 hover:bg-white/20 border border-white/20 text-white font-semibold rounded-xl transition-all duration-300 hover:scale-105 active:scale-95"
+                  >
+                    <span>Continue</span>
+                    <ArrowRight className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
+                  </button>
+                )}
+
+                {/* Model Step Special Run Button Position */}
+                {pipeline.current_step === 'model' && canRunPipeline() && (
                   <button
                     onClick={handleRunPipeline}
                     disabled={isRunning}
-                    className="group flex-1 sm:flex-none relative flex items-center justify-center gap-2 px-6 py-3 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700 text-white font-semibold rounded-xl shadow-xl transition-all duration-300 transform hover:scale-105 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed overflow-hidden"
+                    className="w-full sm:w-auto group relative flex items-center justify-center gap-2 px-6 py-3 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700 text-white font-semibold rounded-xl shadow-xl transition-all duration-300 transform hover:scale-105 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {isRunning ? (
                       <>
                         <Loader2 className="w-5 h-5 animate-spin" />
-                        <span className="whitespace-nowrap">Running...</span>
+                        <span>Training...</span>
                       </>
                     ) : (
                       <>
-                        <Play className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
-                        <span className="whitespace-nowrap">Run Pipeline</span>
+                        <Play className="w-5 h-5" />
+                        <span>Start Training</span>
                       </>
                     )}
-                    <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/20 to-transparent -skew-x-12 transform -translate-x-full group-hover:translate-x-full transition-transform duration-700"></div>
                   </button>
                 )}
               </div>
-            </div>
+            </>
+          )}
 
-            {renderStepContent()}
-
-            {pipeline.current_step !== 'results' && canProceed() && pipeline.current_step !== 'model' && (
-              <div className="mt-8 flex justify-end">
-                <button
-                  onClick={handleNext}
-                  className="w-full sm:w-auto group relative flex items-center justify-center gap-2 px-6 py-3 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700 text-white font-semibold rounded-xl shadow-xl transition-all duration-300 transform hover:scale-105 active:scale-95 overflow-hidden"
-                >
-                  <span>Continue to Next Step</span>
-                  <ArrowRight className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
-                  <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/20 to-transparent -skew-x-12 transform -translate-x-full group-hover:translate-x-full transition-transform duration-700"></div>
-                </button>
-              </div>
-            )}
-
-            {/* If on Model step, show the run button at the bottom as well */}
-            {pipeline.current_step === 'model' && canRunPipeline() && (
-              <div className="mt-8 flex justify-end">
-                <button
-                  onClick={handleRunPipeline}
-                  disabled={isRunning}
-                  className="w-full sm:w-auto group relative flex items-center justify-center gap-2 px-6 py-3 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700 text-white font-semibold rounded-xl shadow-xl transition-all duration-300 transform hover:scale-105 active:scale-95 overflow-hidden disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {isRunning ? (
-                    <>
-                      <Loader2 className="w-5 h-5 animate-spin" />
-                      <span>Training Model...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
-                      <span>Run Pipeline</span>
-                    </>
-                  )}
-                  <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/20 to-transparent -skew-x-12 transform -translate-x-full group-hover:translate-x-full transition-transform duration-700"></div>
-                </button>
-              </div>
-            )}
-
-
-          </div>
         </div>
       </div>
     </div>
