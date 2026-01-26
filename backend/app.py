@@ -407,10 +407,13 @@ def train_model():
 # 💬 DATASET CHATBOT (POWERED BY GEMINI)
 # =========================================================
 import google.generativeai as genai
+from dotenv import load_dotenv
+
+# Load Env from Root
+load_dotenv(os.path.join(os.path.dirname(__file__), '..', '.env'))
 
 # Configure Gemini
-# NOTE: In production, use os.environ.get('GEMINI_API_KEY')
-GEMINI_API_KEY = "AIzaSyDlMmskqeNKRqiX_79fu1OEEjONdhsTwXQ"
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 genai.configure(api_key=GEMINI_API_KEY)
 
 @app.route('/chat-dataset', methods=['POST'])
@@ -421,6 +424,8 @@ def chat_dataset():
         message = data.get('message', '').lower()
         dataset_json = data.get('dataset_json')
         dataset_name = data.get('dataset_name', 'Dataset')
+
+        print(f"DEBUG: Received chat request. Message: {message}", flush=True)
 
         if not dataset_json:
              return jsonify({'response': "Please upload a dataset first so I can analyze it."})
@@ -470,21 +475,46 @@ def chat_dataset():
         """
         
         try:
-            model = genai.GenerativeModel('gemini-1.5-flash')
+            # Use the full model path format
+            model = genai.GenerativeModel('models/gemini-2.0-flash')
             response = model.generate_content(context_prompt)
+            print(f"DEBUG: Gemini Response: {response.text}", flush=True)
             return jsonify({'response': response.text})
             
         except Exception as api_error:
-            print(f"Gemini API Error: {api_error}")
-            return jsonify({'response': "I'm having trouble connecting to my AI brain right now. Please try again in a moment."})
+            error_str = str(api_error)
+            with open("chat_error.log", "a") as f:
+                f.write(f"PRIMARY API ERROR: {error_str}\n{traceback.format_exc()}\n")
+            print(f"DEBUG GEMINI ERROR: {error_str}", flush=True)
+            
+            # Check if it's a permission/authentication error
+            if '403' in error_str or 'PERMISSION_DENIED' in error_str or 'API_KEY' in error_str:
+                return jsonify({'response': "⚠️ **AI Assistant Unavailable**\n\nThe chatbot requires a valid Google Gemini API key. Please contact the administrator to configure the API key.\n\nYou can still use all other features of the ML Pipeline Builder!"})
+            
+            # Fallback: Try without the models/ prefix
+            try:
+                print("DEBUG: Trying without models/ prefix...", flush=True)
+                model = genai.GenerativeModel('gemini-2.0-flash')
+                response = model.generate_content(context_prompt)
+                print(f"DEBUG: Gemini Response (fallback): {response.text}", flush=True)
+                return jsonify({'response': response.text})
+            except Exception as fallback_error:
+                with open("chat_error.log", "a") as f:
+                    f.write(f"FALLBACK API ERROR: {str(fallback_error)}\n{traceback.format_exc()}\n")
+                print(f"DEBUG FALLBACK ERROR: {fallback_error}", flush=True)
+            
+            return jsonify({'response': f"I'm having trouble connecting to my AI brain right now. Please try again in a moment."})
 
     except Exception as e:
-        print("CHAT ERROR:", traceback.format_exc())
-        return jsonify({'response': f"Sorry, I encountered an error analyzing the data: {str(e)}"}), 500
+        error_msg = traceback.format_exc()
+        with open("chat_error.log", "w") as f:
+            f.write(error_msg)
+        print("CHAT ERROR:", error_msg, flush=True)
+        return jsonify({'response': f"Sorry, I encountered an error analyzing the data. Details: {str(e)}"}), 500
 
 # =========================================================
 # ▶️ RUN SERVER (RENDER COMPATIBLE)
 # =========================================================
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 10000))
+    port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port)
