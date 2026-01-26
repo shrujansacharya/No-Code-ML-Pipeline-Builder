@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect } from 'react';
-import { Upload, FileText, CheckCircle, AlertCircle, Table, Trash2 } from 'lucide-react';
+import { Upload, FileText, CheckCircle, AlertCircle, Table, Trash2, Sparkles } from 'lucide-react';
 import type { Pipeline, ColumnInfo } from '../../types/pipeline';
+import DatasetChatbot from '../DatasetChatbot';
 
 interface DatasetUploadProps {
   pipeline: Pipeline;
@@ -24,6 +25,10 @@ export default function DatasetUpload({ pipeline, onUploadComplete, onDelete, on
   const [error, setError] = useState<string | null>(null);
   const [uploadedData, setUploadedData] = useState<any>(null);
   const [isLoaded, setIsLoaded] = useState(false);
+
+  // Chatbot State
+  const [showChatbot, setShowChatbot] = useState(false);
+  const [triggerSummary, setTriggerSummary] = useState(false);
 
   useEffect(() => {
     setIsLoaded(true);
@@ -75,7 +80,7 @@ export default function DatasetUpload({ pipeline, onUploadComplete, onDelete, on
         throw new Error(data.error || 'Failed to upload file');
       }
 
-      setUploadedData(data);
+      setUploadedData(data); // Stores { dataset: "...", ... }
       onUploadComplete({
         dataset_name: file.name,
         dataset_rows: data.rows,
@@ -96,6 +101,12 @@ export default function DatasetUpload({ pipeline, onUploadComplete, onDelete, on
   const handleDeleteClick = () => {
     setUploadedData(null); // Clear local uploadedData state
     onDelete();           // Call parent handler to clear pipeline state
+    setShowChatbot(false);
+  };
+
+  const handleOpenSummary = () => {
+    setTriggerSummary(true);
+    setShowChatbot(true);
   };
 
   // CHECK LOGIC: This ensures both pipeline state and local state are clear
@@ -268,22 +279,41 @@ export default function DatasetUpload({ pipeline, onUploadComplete, onDelete, on
 
       {hasData && !showTargetSelector && (
         <div className="group backdrop-blur-xl bg-gradient-to-r from-cyan-500/10 to-blue-500/10 border border-cyan-400/20 rounded-xl p-4 shadow-xl hover:shadow-glow transition-all duration-300 hover:bg-gradient-to-r hover:from-cyan-600/15 hover:to-blue-600/15 animate-slide-up delay-500">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
             <p className="text-sm text-cyan-200 drop-shadow-sm">
-              <strong>Ready to continue!</strong> Review your dataset and click Next to select the target variable.
+              <strong>Ready to continue!</strong> Review your dataset, ask the chatbot for insights, or proceed to select your target.
             </p>
-            <button
-              onClick={onNext}
-              className="group/btn relative flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700 text-white font-medium rounded-lg transition-all duration-300 shadow-lg hover:shadow-glow transform hover:scale-105 active:scale-95 overflow-hidden"
-            >
-              <span>Next</span>
-              <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/20 to-transparent -skew-x-12 transform -translate-x-40 group-hover/btn:translate-x-40 transition-transform duration-700 opacity-0 group-hover/btn:opacity-100"></div>
-            </button>
+            <div className="flex gap-3">
+              <button
+                onClick={handleOpenSummary}
+                className="flex items-center gap-2 px-4 py-2 bg-white/10 hover:bg-white/20 text-cyan-300 font-medium rounded-lg transition-all duration-300 border border-white/10 hover:border-white/30"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>Summary about the Data Set</span>
+              </button>
+
+              <button
+                onClick={onNext}
+                className="group/btn relative flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700 text-white font-medium rounded-lg transition-all duration-300 shadow-lg hover:shadow-glow transform hover:scale-105 active:scale-95 overflow-hidden"
+              >
+                <span>Next</span>
+                <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/20 to-transparent -skew-x-12 transform -translate-x-40 group-hover/btn:translate-x-40 transition-transform duration-700 opacity-0 group-hover/btn:opacity-100"></div>
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-
+      {/* Chatbot Instance */}
+      {uploadedData && (
+        <DatasetChatbot
+          datasetName={pipeline.dataset_name || "Uploaded Dataset"}
+          datasetJson={uploadedData.dataset}
+          isOpen={showChatbot}
+          onClose={() => setShowChatbot(false)}
+          triggerInitialSummary={triggerSummary}
+        />
+      )}
     </div>
   );
 }

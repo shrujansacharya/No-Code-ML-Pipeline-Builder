@@ -1,5 +1,5 @@
 from flask import Flask, request, jsonify
-from flask_cors import CORS
+from flask_cors import CORS, cross_origin
 import pandas as pd
 import numpy as np
 from sklearn.preprocessing import StandardScaler, MinMaxScaler
@@ -399,6 +399,88 @@ def train_model():
             'error': f'Error training model: {str(e)}',
             'traceback': traceback.format_exc()
         }), 500
+
+# =========================================================
+# 💬 DATASET CHATBOT
+# =========================================================
+# =========================================================
+# 💬 DATASET CHATBOT (POWERED BY GEMINI)
+# =========================================================
+import google.generativeai as genai
+
+# Configure Gemini
+# NOTE: In production, use os.environ.get('GEMINI_API_KEY')
+GEMINI_API_KEY = "AIzaSyDlMmskqeNKRqiX_79fu1OEEjONdhsTwXQ"
+genai.configure(api_key=GEMINI_API_KEY)
+
+@app.route('/chat-dataset', methods=['POST'])
+@cross_origin()
+def chat_dataset():
+    try:
+        data = request.json
+        message = data.get('message', '').lower()
+        dataset_json = data.get('dataset_json')
+        dataset_name = data.get('dataset_name', 'Dataset')
+
+        if not dataset_json:
+             return jsonify({'response': "Please upload a dataset first so I can analyze it."})
+        
+        try:
+            df = pd.DataFrame(json.loads(dataset_json))
+        except:
+             return jsonify({'response': "Error: Could not parse dataset."})
+
+        # --- PREPARE CONTEXT FOR GEMINI ---
+        # We don't send the full dataset to avoid token limits.
+        # We send: metadata, columns, types, statistical summary, and first 10 rows.
+        
+        buffer = io.StringIO()
+        df.info(buf=buffer)
+        info_str = buffer.getvalue()
+        
+        stats = df.describe().to_string()
+        head = df.head(10).to_string()
+        
+        context_prompt = f"""
+        You are an expert Data Science Assistant helping a user analyze a dataset named '{dataset_name}'.
+        
+        ### DATASET CONTEXT:
+        - Total Rows: {len(df)}
+        - Total Columns: {len(df.columns)}
+        - Column Names: {', '.join(df.columns)}
+        
+        ### PREVIEW (First 10 Rows):
+        {head}
+        
+        ### STATISTICAL SUMMARY:
+        {stats}
+        
+        ### DATA INFO:
+        {info_str}
+        
+        ### USER QUESTION:
+        {message}
+        
+        ### INSTRUCTIONS:
+        - Answer the user's question clearly and concisely based ONLY on the data provided above.
+        - If the user asks for code, provide Python/Pandas code.
+        - If the user asks for insights, provide 2-3 key observations.
+        - Format your response in clean Markdown.
+        - If the question is unrelated to the data, politely steer them back to the dataset.
+        """
+        
+        try:
+            model = genai.GenerativeModel('gemini-1.5-flash')
+            response = model.generate_content(context_prompt)
+            return jsonify({'response': response.text})
+            
+        except Exception as api_error:
+            print(f"Gemini API Error: {api_error}")
+            return jsonify({'response': "I'm having trouble connecting to my AI brain right now. Please try again in a moment."})
+
+    except Exception as e:
+        print("CHAT ERROR:", traceback.format_exc())
+        return jsonify({'response': f"Sorry, I encountered an error analyzing the data: {str(e)}"}), 500
 
 # =========================================================
 # ▶️ RUN SERVER (RENDER COMPATIBLE)
